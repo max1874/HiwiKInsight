@@ -28,6 +28,8 @@ The email is rendered when the notification arrives and queued in `notification_
 
 With [`feishu`](configuration.md#feishu) configured, charges, refunds and Apple's test notification also go to one person through a Feishu or Lark bot: one line naming the app, event, amount and product, the estimated proceeds, and this month's totals. Free trial starts are not charges and are not sent; other notifications, reports and alerts stay in email. Feishu works with or without mail, and is queued and retried on its own as described above.
 
+Apps without a server notification URL in App Store Connect (`subscriptionStatusUrl`, read at every sales sync) send no notifications, so their sales are only seen in the daily sales report. With both `feishu` and [`app_store_connect`](configuration.md) configured, each new daily report that has purchases or refunds of such apps (in-app purchases and subscriptions with a price; not downloads or free trials) becomes one message: app, product, country, proceeds in the base currency and what the customer paid. It arrives when the report does, usually the next morning Pacific Time plus up to the 6-hour sync interval. Only reports for the last 7 days are announced, and nothing during the first sync, which loads history. A failed message is logged and not retried.
+
 ## Daily and weekly reports
 
 | Setting | Default | Meaning |

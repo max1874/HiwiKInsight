@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -51,6 +52,7 @@ type Server struct {
 
 	writer     *store.Writer
 	sender     mailer.Sender
+	chat       mailer.Sender  // Feishu or Lark, nil when not configured
 	outbox     *notify.Outbox // transaction messages, per channel
 	rates      *fx.Rates
 	reports    *report.Scheduler
@@ -113,8 +115,8 @@ func New(cfg *config.Config) (*Server, error) {
 		channels = append(channels, notify.MailChannel(s.sender))
 	}
 	if f := cfg.Feishu; f.Enabled() {
-		channels = append(channels, notify.ChatChannel("feishu",
-			&feishu.Sender{BaseURL: f.BaseURL, AppID: f.AppID, AppSecret: f.AppSecret, OpenID: f.OpenID}))
+		s.chat = &feishu.Sender{BaseURL: f.BaseURL, AppID: f.AppID, AppSecret: f.AppSecret, OpenID: f.OpenID}
+		channels = append(channels, notify.ChatChannel("feishu", s.chat))
 	}
 	s.outbox = notify.NewOutbox(st, channels...)
 	notifier := notify.New(cfg, st, s.outbox, s.rates)
@@ -208,7 +210,13 @@ func (s *Server) Start() {
 	if s.iconsReady != nil {
 		go s.refreshIcons(c)
 	}
-	go asc.NewSyncer(c, s.Store, s.rates).Loop()
+	syncer := asc.NewSyncer(c, s.Store, s.rates)
+	syncer.Chat, syncer.Currency, syncer.Names = s.chat, cfg.Currency, map[string]string{}
+	for _, a := range cfg.Apps {
+		syncer.Names[a.BundleID] = a.Name
+		maps.Copy(syncer.Names, a.Products)
+	}
+	go syncer.Loop()
 	// Release history is evidence for incoming batches only.
 	releases := asc.NewReleases()
 	go releases.Loop(c, s.appByKey)
