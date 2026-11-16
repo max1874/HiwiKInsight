@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -183,5 +184,15 @@ func TestSalesMessage(t *testing.T) {
 	}
 	if _, _, ok := salesMessage("2026-11-09", recs[2:], names, live, "CNY"); ok {
 		t.Fatal("downloads, free trials and apps with live notifications are not news")
+	}
+}
+
+func TestSyncFailedMessage(t *testing.T) {
+	_, body := syncFailedMessage(&apiError{Status: 403, Body: `{"errors":[{"code":"FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED"}]}`})
+	if !strings.Contains(body, "developer.apple.com/account") || strings.Contains(body, "FORBIDDEN") {
+		t.Fatalf("agreement body %q", body)
+	}
+	if _, body := syncFailedMessage(errors.New("dial tcp: i/o timeout")); !strings.Contains(body, "i/o timeout") {
+		t.Fatalf("other body %q", body)
 	}
 }
