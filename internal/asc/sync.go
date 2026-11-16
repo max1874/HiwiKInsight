@@ -49,15 +49,24 @@ func NewSyncer(c *Client, st *store.Store, fx converter) *Syncer {
 }
 
 // Loop syncs once at startup (the first run backfills history: about 400 requests and a few minutes), then every 6 hours.
+// Chat hears about the first failed sync and the next successful one, not every failure in between.
 func (s *Syncer) Loop() {
+	failing := false
 	for {
 		start := time.Now()
 		n, err := s.SyncOnce()
 		if err != nil {
 			slog.Error("asc sync failed", "error", err, "reports", n)
+			if !failing {
+				s.say(syncFailedMessage(err))
+			}
 		} else {
 			slog.Info("asc sync done", "reports", n, "took", time.Since(start).Round(time.Second).String())
+			if failing {
+				s.say(syncRecoveredMessage(n))
+			}
 		}
+		failing = err != nil
 		// Analytics reports (store impressions, product pages, downloads by source) sync separately; a failure does not affect sales reports
 		start = time.Now()
 		if n, err := s.SyncAnalytics(); err != nil {
@@ -66,6 +75,17 @@ func (s *Syncer) Loop() {
 			slog.Info("asc analytics sync done", "instances", n, "took", time.Since(start).Round(time.Second).String())
 		}
 		time.Sleep(syncEvery)
+	}
+}
+
+func (s *Syncer) say(subject, body string) {
+	if s.Chat == nil {
+		return
+	}
+	if err := s.Chat.Send(subject, body, ""); err != nil {
+		slog.Error("sync message failed", "subject", subject, "error", err)
+	} else {
+		slog.Info("sync message sent", "subject", subject)
 	}
 }
 
