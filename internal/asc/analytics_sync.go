@@ -1,6 +1,8 @@
 package asc
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"time"
@@ -21,13 +23,16 @@ func (s *Syncer) SyncAnalytics() (int, error) {
 		return 0, err
 	}
 	total := 0
+	var failures []error
 	for _, a := range apps {
 		n, err := s.syncAppAnalytics(a, done)
 		total += n
 		if err != nil {
-			// A failure for one app does not affect the others
-			slog.Error("asc analytics sync failed", "app", a.BundleID, "error", err, "instances", n)
+			failures = append(failures, fmt.Errorf("%s: %w", a.BundleID, err))
 		}
+	}
+	if len(failures) > 0 {
+		return total, fmt.Errorf("%d of %d apps failed: %w", len(failures), len(apps), errors.Join(failures...))
 	}
 	return total, nil
 }
@@ -46,18 +51,23 @@ func (s *Syncer) syncAppAnalytics(a App, done map[string]bool) (int, error) {
 			hasSnapshot = true
 		}
 	}
+	var failures []error
 	for access, has := range map[string]bool{"ONGOING": hasOngoing, "ONE_TIME_SNAPSHOT": hasSnapshot} {
 		if has {
 			continue
 		}
 		time.Sleep(requestGap)
 		if err := s.client.CreateReportRequest(a.ID, access); err != nil {
-			slog.Warn("asc analytics request not created", "app", a.BundleID, "access", access, "error", err)
+			failures = append(failures, fmt.Errorf("create %s request: %w", access, err))
 		} else {
 			slog.Info("asc analytics request created", "app", a.BundleID, "access", access)
 		}
 	}
+	n, err := s.syncReportInstances(a, reqs, done)
+	return n, errors.Join(append(failures, err)...)
+}
 
+func (s *Syncer) syncReportInstances(a App, reqs []ReportRequest, done map[string]bool) (int, error) {
 	n := 0
 	for _, report := range []string{ReportDiscovery, ReportDownloads} {
 		// The same report has instances under both the ONGOING and the snapshot request; they are stored together in
