@@ -53,7 +53,7 @@ func (s *Syncer) Loop() {
 		// Analytics reports (store impressions, product pages, downloads by source) sync separately; a failure does not affect sales reports
 		start = time.Now()
 		if n, err := s.SyncAnalytics(); err != nil {
-			slog.Error("asc analytics sync failed", "error", err, "instances", n)
+			slog.Error("asc analytics sync incomplete", "error", err, "instances", n)
 		} else {
 			slog.Info("asc analytics sync done", "instances", n, "took", time.Since(start).Round(time.Second).String())
 		}
