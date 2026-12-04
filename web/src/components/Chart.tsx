@@ -204,7 +204,7 @@ export function Sparkline({ data, color }: { data: number[]; color?: string }) {
     animation: false,
     grid: { left: 0, right: 0, top: 2, bottom: 2 },
     xAxis: { type: 'category', show: false, data: data.map((_, i) => i), boundaryGap: false },
-    yAxis: { type: 'value', show: false, min: (v: { min: number }) => v.min },
+    yAxis: { type: 'value', show: false, min: (v: { min: number }) => v.min, max: (v: { min: number; max: number }) => (v.max === v.min ? v.min + 1 : v.max) },
     series: [{
       type: 'line', data, smooth: 0.3, showSymbol: false, lineStyle: { width: 1.5, color: c },
       areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: alpha(c, 0.18) }, { offset: 1, color: alpha(c, 0) }]) },

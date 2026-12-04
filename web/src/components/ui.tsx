@@ -115,7 +115,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 // ---------- KPI ----------
 
 export function KpiCard({
-  label, value, current, previous, info, spark, sparkColor, inverse, loading, suffix,
+  label, value, current, previous, info, spark, sparkColor, inverse, loading, suffix, note,
 }: {
   label: string
   value: string
@@ -128,6 +128,7 @@ export function KpiCard({
   inverse?: boolean
   loading?: boolean
   suffix?: string
+  note?: ReactNode
 }) {
   const d = current !== undefined ? delta(current, previous) : undefined
   return (
@@ -147,6 +148,7 @@ export function KpiCard({
       <div className="mt-1.5 flex min-h-5 items-center gap-1.5">
         {d !== undefined && <DeltaBadge value={d} inverse={inverse} />}
         {d !== undefined && <span className="text-caption font-normal text-text-3">{t('较上期', 'vs. prev.')}</span>}
+        {note}
       </div>
       {spark && spark.length > 1 && (
         <div className="mt-3 -mb-1 h-8">
