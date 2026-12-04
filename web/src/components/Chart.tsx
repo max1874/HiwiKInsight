@@ -200,14 +200,18 @@ export function TrendChart({
 export function Sparkline({ data, color }: { data: number[]; color?: string }) {
   const p = usePalette()
   const c = color ? resolveVar(p, color) : p.primary
+  const flat = data.length > 0 && data.every((v) => v === data[0])
+  const yAxis = flat
+    ? { type: 'value', show: false, min: data[0] > 0 ? 0 : data[0], max: data[0] > 0 ? data[0] * 2 : data[0] + 1 }
+    : { type: 'value', show: false, min: (v: { min: number }) => v.min }
   const option: EChartsCoreOption = {
     animation: false,
     grid: { left: 0, right: 0, top: 2, bottom: 2 },
     xAxis: { type: 'category', show: false, data: data.map((_, i) => i), boundaryGap: false },
-    yAxis: { type: 'value', show: false, min: (v: { min: number }) => v.min, max: (v: { min: number; max: number }) => (v.max === v.min ? v.min + 1 : v.max) },
+    yAxis,
     series: [{
       type: 'line', data, smooth: 0.3, showSymbol: false, lineStyle: { width: 1.5, color: c },
-      areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: alpha(c, 0.18) }, { offset: 1, color: alpha(c, 0) }]) },
+      areaStyle: { origin: 'start', color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: alpha(c, 0.18) }, { offset: 1, color: alpha(c, 0) }]) },
     }],
   }
   return <EChart option={option} height={32} />

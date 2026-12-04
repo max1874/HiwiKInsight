@@ -92,7 +92,7 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		rng = "year"
 		rangeFrom, rangeTo, gran = parseDay(thisMonth+"-01").AddDate(0, -11, 0).Format("2006-01"), thisMonth, "month"
 	}
-	// year filters by month on the monthly basis (monthly report when available); the others filter daily reports by day.
+	// year filters by month on the monthly basis (complete daily reports first, monthly fallback); the others filter daily reports by day.
 	rangeSrc, rangeWhere, bucket := salesSrc+" SELECT * FROM src", "month BETWEEN ? AND ?", "month"
 	if rng != "year" {
 		rangeSrc, rangeWhere, bucket = "SELECT * FROM asc_sales WHERE frequency = 'DAILY'", "period BETWEEN ? AND ?", "period"

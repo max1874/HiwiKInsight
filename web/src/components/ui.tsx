@@ -145,7 +145,7 @@ export function KpiCard({
           {suffix && <span className="ml-1 text-small font-normal text-text-3">{suffix}</span>}
         </div>
       )}
-      <div className="mt-1.5 flex min-h-5 items-center gap-1.5">
+      <div className="mt-1.5 flex min-h-5 flex-wrap items-center gap-1.5">
         {d !== undefined && <DeltaBadge value={d} inverse={inverse} />}
         {d !== undefined && <span className="text-caption font-normal text-text-3">{t('较上期', 'vs. prev.')}</span>}
         {note}
