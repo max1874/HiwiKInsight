@@ -214,7 +214,7 @@ Extra parameters: none.
 
 ## portfolio
 
-> Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed
+> Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; daily proceeds/downloads month to date; plus the latest live sales feed
 
 Covers every app in the App Store Connect account; `app` and `env` do not filter it. Requires App Store Connect sync ([app-store-setup.md](app-store-setup.md)). Report days are Pacific Time days, as Apple defines them; "month to date" ends on the newest report day.
 
@@ -229,7 +229,7 @@ Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses 
 | `apps` | `bundle_id`, `app` (configured key, if any), `asc_name`, `mtd_proceeds`, `prev_same_proceeds`, `last_month_proceeds`, `last_12m_proceeds`, `share_12m_pct`, `mtd_downloads`, `prev_same_downloads`, `mau_30d`, `new_users_30d`, `analytics` (whether the app sends SDK events) |
 | `structure` | `kind` (`subscription_new`, `subscription_renewal`, `iap`, `paid_download`, `other`), `proceeds`, `units` |
 | `countries` | `country`, `proceeds`, `downloads` (top 12) |
-| `daily` | `day`, `proceeds`, `downloads` (last 30 report days) |
+| `daily` | `day`, `proceeds`, `downloads` (month to date, up to `latest_report_day`) |
 | `feed` | `time_local`, `bundle_id`, `type`, `subtype`, `product_id`, `revenue_sign`, `amount`, `storefront`, `free` (latest 30 production notifications) |
 
 ## today

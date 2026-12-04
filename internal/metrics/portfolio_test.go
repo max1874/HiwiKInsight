@@ -24,7 +24,7 @@ func TestPortfolio(t *testing.T) {
 		return store.SalesRecord{BundleID: bundle, SKU: bundle, ProductType: "1F", Category: "download", Units: units, Proceeds: f(0)}
 	}
 	// September daily reports (through 9/22), August daily reports (8/1-8/22 is the same period last month),
-	// July has both a monthly report and daily reports (only the monthly report should count)
+	// July has only a partial daily report plus a monthly report (so the monthly report wins)
 	must := func(err error) {
 		if err != nil {
 			t.Fatal(err)
@@ -101,6 +101,115 @@ func TestPortfolio(t *testing.T) {
 		gran, total, _ := sum(c.range_, c.from, c.to)
 		if gran != c.gran || total != c.total {
 			t.Errorf("range %q %s–%s = %s %v, want %s %v", c.range_, c.from, c.to, gran, total, c.gran, c.total)
+		}
+	}
+}
+
+func TestPortfolioCompleteDailyAndMTDSparkline(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "p2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.UpsertASCApps([]store.ASCApp{{AppleID: "1", BundleID: "a.app", SKU: "a", Name: "A"}})
+	f := func(v float64) *float64 { return &v }
+	sale := func(proceeds float64) store.SalesRecord {
+		return store.SalesRecord{BundleID: "a.app", SKU: "a.pro", ProductType: "IA1", Category: "iap", Units: 1, ProceedsPerUnit: proceeds, Proceeds: f(proceeds)}
+	}
+	dl := func(units float64) store.SalesRecord {
+		return store.SalesRecord{BundleID: "a.app", SKU: "a", ProductType: "1F", Category: "download", Units: units, Proceeds: f(0)}
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// October has 30 ok/empty days plus 1 "gone" day (30 < 31), so it is incomplete and falls back to MONTHLY (50.00).
+	must(s.ReplaceSales("DAILY", "2026-10-01", "gone", nil))
+	must(s.ReplaceSales("DAILY", "2026-10-02", "ok", []store.SalesRecord{sale(90.00)}))
+	for d := 3; d <= 31; d++ {
+		must(s.ReplaceSales("DAILY", fmt.Sprintf("2026-10-%02d", d), "empty", nil))
+	}
+	must(s.ReplaceSales("MONTHLY", "2026-10", "ok", []store.SalesRecord{sale(50.00)}))
+
+	// November has all 30 daily reports (total 275.83) AND a monthly report converted at a later FX rate (272.09).
+	// Daily reports must win so the year view, KPIs and last-30-days view agree.
+	for d := 1; d <= 30; d++ {
+		day := fmt.Sprintf("2026-11-%02d", d)
+		switch d {
+		case 5:
+			must(s.ReplaceSales("DAILY", day, "ok", []store.SalesRecord{sale(200.00)}))
+		case 18:
+			must(s.ReplaceSales("DAILY", day, "ok", []store.SalesRecord{sale(75.83)}))
+		default:
+			must(s.ReplaceSales("DAILY", day, "empty", nil))
+		}
+	}
+	must(s.ReplaceSales("MONTHLY", "2026-11", "ok", []store.SalesRecord{sale(272.09)}))
+
+	// December has 2 days so far with 0 proceeds and 18 downloads.
+	must(s.ReplaceSales("DAILY", "2026-12-01", "ok", []store.SalesRecord{dl(10)}))
+	must(s.ReplaceSales("DAILY", "2026-12-02", "ok", []store.SalesRecord{dl(8)}))
+
+	yearRes, err := Run(context.Background(), s.ReadOnly(), "portfolio", Params{App: "x", Env: "production", Today: "2026-12-03"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kpi := map[string][]any{}
+	for _, r := range table(t, yearRes, "kpis").Rows {
+		kpi[fmt.Sprint(r[0])] = r
+	}
+	if got := fmt.Sprint(kpi["last_month_proceeds"][1]); got != "275.83" {
+		t.Errorf("last_month_proceeds = %s, want 275.83 (from complete daily reports)", got)
+	}
+	for _, key := range []string{"ytd_proceeds", "last_12m_proceeds", "all_time_proceeds"} {
+		if got := fmt.Sprint(kpi[key][1]); got != "325.83" {
+			t.Errorf("%s = %s, want 325.83 (Oct monthly 50 + Nov daily 275.83)", key, got)
+		}
+	}
+	if got := fmt.Sprint(kpi["mtd_downloads"][1]); got != "18" {
+		t.Errorf("mtd_downloads = %s, want 18", got)
+	}
+
+	// Year trend (Nov bucket) and month trend (last 30 days) must agree on November's proceeds.
+	monthRes, err := Run(context.Background(), s.ReadOnly(), "portfolio", Params{App: "x", Env: "production", Today: "2026-12-03", Args: map[string]string{"range": "month"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sumTrend := func(res *Result, prefix string) float64 {
+		var total float64
+		for _, r := range table(t, res, "trend").Rows {
+			b := fmt.Sprint(r[0])
+			if prefix == "" || (len(b) >= len(prefix) && b[:len(prefix)] == prefix) {
+				total += r[2].(float64)
+			}
+		}
+		return money(total)
+	}
+	if y, m := sumTrend(yearRes, "2026-11"), sumTrend(monthRes, ""); y != 275.83 || m != 275.83 {
+		t.Errorf("Nov trend totals: year=%v month=%v, want both 275.83", y, m)
+	}
+	if got := sumTrend(yearRes, ""); got != 325.83 {
+		t.Errorf("year trend total = %v, want 325.83", got)
+	}
+
+	// Sparkline daily table must cover only the current month (12-01..12-02), never leaking November peaks under ¥0.00.
+	daily := table(t, yearRes, "daily")
+	if len(daily.Rows) != 2 {
+		t.Fatalf("daily rows = %d, want 2 (month to date)", len(daily.Rows))
+	}
+	wantDays := [][3]string{{"2026-12-01", "0", "10"}, {"2026-12-02", "0", "8"}}
+	for i, w := range wantDays {
+		if got := fmt.Sprint(daily.Rows[i][0]); got != w[0] {
+			t.Errorf("daily[%d].day = %s, want %s", i, got, w[0])
+		}
+		if got := fmt.Sprint(daily.Rows[i][1]); got != w[1] {
+			t.Errorf("daily[%d].proceeds = %s, want %s", i, got, w[1])
+		}
+		if got := fmt.Sprint(daily.Rows[i][2]); got != w[2] {
+			t.Errorf("daily[%d].downloads = %s, want %s", i, got, w[2])
 		}
 	}
 }
