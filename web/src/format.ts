@@ -135,19 +135,29 @@ export function delta(cur: Cell | undefined, prev: Cell | undefined): number | n
   return ((Number(cur) - Number(prev)) / Math.abs(Number(prev))) * 100
 }
 
-const countryNames: Record<string, string> = {
-  CN: '中国大陆', TW: '中国台湾', HK: '中国香港', MO: '中国澳门', US: '美国', JP: '日本', SG: '新加坡', MY: '马来西亚',
-  KR: '韩国', GB: '英国', CA: '加拿大', AU: '澳大利亚', DE: '德国', FR: '法国', NZ: '新西兰', TH: '泰国',
+// Preferred Chinese wording for Greater China regions; all other ISO codes use Intl.DisplayNames.
+const zhCountryNames: Record<string, string> = {
+  CN: '中国大陆', TW: '中国台湾', HK: '中国香港', MO: '中国澳门',
+}
+
+const regionCache = new Map<string, Intl.DisplayNames>()
+function regionNames(): Intl.DisplayNames {
+  const loc = locale()
+  let d = regionCache.get(loc)
+  if (!d) {
+    d = new Intl.DisplayNames([loc], { type: 'region', fallback: 'none' })
+    regionCache.set(loc, d)
+  }
+  return d
 }
 
 /** App Store country / region code -> name in the current language; unknown codes are returned as is */
 export function countryName(code: string): string {
-  if (getLang() === 'en') {
-    try {
-      return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code
-    } catch {
-      return code
-    }
+  const upper = code.toUpperCase()
+  if (getLang() !== 'en' && zhCountryNames[upper]) return zhCountryNames[upper]
+  try {
+    return regionNames().of(upper) ?? code
+  } catch {
+    return code
   }
-  return countryNames[code] ?? code
 }
