@@ -199,7 +199,7 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		SELECT country, ROUND(COALESCE(SUM(proceeds), 0), 2) AS proceeds,
 			COALESCE(SUM(CASE WHEN category = 'download' THEN units END), 0) AS downloads
 		FROM r WHERE `+rangeWhere+` GROUP BY country HAVING proceeds != 0 OR downloads > 0
-		ORDER BY proceeds DESC, downloads DESC LIMIT 12`, rangeFrom, rangeTo)
+		ORDER BY proceeds DESC, downloads DESC, country ASC`, rangeFrom, rangeTo)
 	if err != nil {
 		return nil, err
 	}

@@ -344,6 +344,7 @@ export function PortfolioPage() {
             </Card>
             <Card span={7} title={t('国家 / 地区', 'Countries / regions')} info={t(`${rangeLabel}，按到手收入排序`, `${rangeLabel}, sorted by proceeds`)}>
               <BarList
+                key={`${range}-${customFrom}-${customTo}`}
                 valueLabel={t('到手收入', 'Proceeds')}
                 secondary={t('下载', 'Downloads')}
                 format={(v) => fmtMoney(v)}

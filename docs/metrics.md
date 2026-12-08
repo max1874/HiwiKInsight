@@ -228,7 +228,7 @@ Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses 
 | `trend` | `bucket`, `bundle_id`, `proceeds`, `downloads` |
 | `apps` | `bundle_id`, `app` (configured key, if any), `asc_name`, `mtd_proceeds`, `prev_same_proceeds`, `last_month_proceeds`, `last_12m_proceeds`, `share_12m_pct`, `mtd_downloads`, `prev_same_downloads`, `mau_30d`, `new_users_30d`, `analytics` (whether the app sends SDK events) |
 | `structure` | `kind` (`subscription_new`, `subscription_renewal`, `iap`, `paid_download`, `other`), `proceeds`, `units` |
-| `countries` | `country`, `proceeds`, `downloads` (top 12) |
+| `countries` | `country`, `proceeds`, `downloads` (sorted by proceeds, then downloads) |
 | `daily` | `day`, `proceeds`, `downloads` (last 30 report days) |
 | `feed` | `time_local`, `bundle_id`, `type`, `subtype`, `product_id`, `revenue_sign`, `amount`, `storefront`, `free` (latest 30 production notifications) |
 

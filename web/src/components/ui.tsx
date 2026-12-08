@@ -1,9 +1,9 @@
 // Base components: card, KPI, segmented control, select, badge, table, states
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, Copy, Inbox, Info, TriangleAlert } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Inbox, Info, TriangleAlert } from 'lucide-react'
 import type { Cell } from '../api'
-import { delta, fmtPct } from '../format'
+import { delta, fmtInt, fmtPct } from '../format'
 import { Sparkline } from './Chart'
 import { t } from '../prefs'
 
@@ -550,7 +550,7 @@ export function InlineBar({ value, max, color = 'var(--primary)' }: { value: num
 
 /** Ranked list: name + bar + value, for distributions and top N (easier to read than a horizontal bar chart) */
 export function BarList({
-  items, format, max: maxRows = 10, valueLabel, secondary,
+  items, format, max: pageSize = 10, valueLabel, secondary,
 }: {
   items: { key: string; label: ReactNode; value: number; sub?: ReactNode; color?: string }[]
   format: (v: number) => string
@@ -558,13 +558,13 @@ export function BarList({
   valueLabel?: string
   secondary?: string
 }) {
+  const [page, setPage] = useState(0)
   if (items.length === 0) return <EmptyState />
-  let shown = items
-  if (items.length > maxRows) {
-    const rest = items.slice(maxRows - 1)
-    shown = [...items.slice(0, maxRows - 1), { key: '__other', label: t(`其他（${rest.length} 项）`, `Other (${rest.length})`), value: rest.reduce((s, x) => s + x.value, 0) }]
-  }
-  const top = Math.max(...shown.map((x) => x.value), 1)
+  const pages = Math.ceil(items.length / pageSize)
+  const cur = Math.min(page, pages - 1)
+  const start = cur * pageSize
+  const shown = items.slice(start, start + pageSize)
+  const top = Math.max(...items.map((x) => x.value), 1)
   return (
     <div>
       {(valueLabel || secondary) && (
@@ -587,6 +587,33 @@ export function BarList({
           </li>
         ))}
       </ul>
+      {pages > 1 && (
+        <div className="mt-3 flex items-center justify-between text-caption text-text-3">
+          <span className="num">
+            {fmtInt(start + 1)}–{fmtInt(Math.min(start + pageSize, items.length))} / {fmtInt(items.length)}
+          </span>
+          <div className="flex gap-1">
+            <button
+              type="button"
+              aria-label={t('上一页', 'Previous page')}
+              disabled={cur === 0}
+              onClick={() => setPage(cur - 1)}
+              className="press flex size-7 items-center justify-center rounded-full bg-fill text-text-2 hover:bg-fill-strong disabled:opacity-40"
+            >
+              <ChevronLeft size={15} />
+            </button>
+            <button
+              type="button"
+              aria-label={t('下一页', 'Next page')}
+              disabled={cur >= pages - 1}
+              onClick={() => setPage(cur + 1)}
+              className="press flex size-7 items-center justify-center rounded-full bg-fill text-text-2 hover:bg-fill-strong disabled:opacity-40"
+            >
+              <ChevronRight size={15} />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
