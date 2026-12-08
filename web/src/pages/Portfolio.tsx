@@ -90,7 +90,8 @@ export function PortfolioPage() {
   const trend = rows<Row>(q.data, 'trend')
   const byDay = period?.granularity === 'day'
   const reportDay = String(period?.through_day ?? meta.today)
-  const daily = rows<Row>(q.data, 'daily')
+  const reportMonth = String(period?.this_month ?? reportDay.slice(0, 7))
+  const mtdDaily = rows<Row>(q.data, 'daily').filter((d) => String(d.day).startsWith(`${reportMonth}-`))
   const feed = rows<Row>(q.data, 'feed')
   // Store conversion: analytics reports, fixed to the last 28 days ending on the latest report day
   const sq = useQuery({
@@ -283,25 +284,26 @@ export function PortfolioPage() {
         <>
           <KpiRow>
             <KpiCard label={t('本月至今到手', 'Proceeds MTD')} value={fmtMoney(k('mtd_proceeds').current)} current={k('mtd_proceeds').current} previous={k('mtd_proceeds').previous}
-              spark={daily.map((d) => num(d.proceeds))} sparkColor="var(--money)"
-              info={t(`${period?.this_month} 月 1 日至 ${String(period?.through_day).slice(5)} 的到手收入（已扣佣金与税，${moneyBasis()}），对比上月同期`,
-                `Proceeds from ${fmtMonth(Number(period?.this_month))} 1 to ${String(period?.through_day).slice(5)} (net of commission and tax, ${moneyBasis()}), vs. same period last month`)} />
+              spark={mtdDaily.map((d) => num(d.proceeds))} sparkColor="var(--money)"
+              info={t(`${Number(String(period?.this_month ?? '').slice(5))} 月 1 日至 ${String(period?.through_day).slice(5)} 的到手收入（已扣佣金与税，${moneyBasis()}），对比上月同期`,
+                `Proceeds from ${fmtMonth(Number(String(period?.this_month ?? '').slice(5)))} 1 to ${String(period?.through_day).slice(5)} (net of commission and tax, ${moneyBasis()}), vs. same period last month`)} />
             <KpiCard label={t('上月到手', 'Proceeds last month')} value={fmtMoney(k('last_month_proceeds').current)} info={t(`${fmtMonthLong(String(period?.last_month))}全月`, `All of ${fmtMonthLong(String(period?.last_month))}`)} />
             <KpiCard label={t('今年累计', 'Year to date')} value={fmtMoney(k('ytd_proceeds').current)} info={t('今年 1 月至今的到手收入', 'Proceeds since January this year')} />
             <KpiCard label={t('近 12 个月', 'Last 12 months')} value={fmtMoney(k('last_12m_proceeds').current)} info={t(`含本月；有记录以来累计 ${fmtMoney(k('all_time_proceeds').current)}`, `Includes this month; all-time total ${fmtMoney(k('all_time_proceeds').current)}`)} />
             <KpiCard label={t('本月下载', 'Downloads MTD')} value={fmtInt(k('mtd_downloads').current)} current={k('mtd_downloads').current} previous={k('mtd_downloads').previous}
-              spark={daily.map((d) => num(d.downloads))} sparkColor="var(--c5)" info={t('首次下载（不含重新下载、更新）', 'First-time downloads (excludes redownloads and updates)')} />
+              spark={mtdDaily.map((d) => num(d.downloads))} sparkColor="var(--c5)" info={t('首次下载（不含重新下载、更新）', 'First-time downloads (excludes redownloads and updates)')} />
             <KpiCard label={t('本月付费笔数', 'Paid units MTD')} value={fmtInt(k('mtd_paid_units').current)} current={k('mtd_paid_units').current} previous={k('mtd_paid_units').previous}
               info={t('买断、订阅（含续订）与付费下载的笔数', 'One-time purchases, subscriptions (incl. renewals) and paid downloads')} />
             <KpiCard label={t('本月退款', 'Refunds MTD')} value={fmtInt(k('mtd_refunds').current)} suffix={t('笔', '')} current={k('mtd_refunds').current} previous={k('mtd_refunds').previous} inverse
               info={t('销售报表中数量为负的付费行', 'Paid rows with negative units in sales reports')} />
-            <KpiCard label={t('报表后的实时成交', 'Live sales after report')} value={fmtMoney(k('live_after_report').current)} suffix={t(`${fmtInt(k('live_after_report').previous)} 笔`, `${fmtInt(k('live_after_report').previous)} txns`)}
-              info={t('报表还没覆盖的最近成交（App Store 通知），金额为售价、未扣佣金；笔数不含免费试用开通', 'Recent sales not yet in reports (App Store notifications); amounts are list price before commission; excludes free-trial starts')} />
+            <KpiCard label={t('报表后实时流水', 'Live gross after report')} value={fmtMoney(k('live_after_report').current)} suffix={t(`${fmtInt(k('live_after_report').previous)} 笔`, `${fmtInt(k('live_after_report').previous)} txns`)}
+              note={<Badge tone="warning">{t('售价 · 未扣佣金', 'Gross · before fees')}</Badge>}
+              info={t('报表还没覆盖的最近成交（仅来自已接 App Store 服务器通知的 App），金额为顾客实付售价、未扣佣金与税，不可与「到手」直接相加；笔数不含免费试用开通', 'Recent sales not yet in reports (only apps with App Store server notifications); amounts are list price before commission and tax, not directly comparable with proceeds; excludes free-trial starts')} />
           </KpiRow>
 
           <Card title={byDay ? t('每日到手收入', 'Daily proceeds') : t('月度到手收入', 'Monthly proceeds')}
             info={range === 'year'
-              ? t(`${rangeLabel}，按 App 堆叠；有月报的月份用月报，其余由日报累加；外币按同步时汇率折合为 ${baseCurrency()}（展示：${moneyBasis()}）`, `${rangeLabel}, stacked by app; monthly reports where available, otherwise summed daily reports; foreign currency converted to ${baseCurrency()} at sync-time rates (shown ${moneyBasis()})`)
+              ? t(`${rangeLabel}，按 App 堆叠；日报完整的月份由日报累加，更早月份用月报；外币按同步时汇率折合为 ${baseCurrency()}（展示：${moneyBasis()}）`, `${rangeLabel}, stacked by app; months with complete daily reports sum daily reports, older months use monthly reports; foreign currency converted to ${baseCurrency()} at sync-time rates (shown ${moneyBasis()})`)
               : t(`${rangeLabel}，按 App 堆叠；来自日报，外币按同步时汇率折合为 ${baseCurrency()}（展示：${moneyBasis()}）`, `${rangeLabel}, stacked by app; from daily reports, foreign currency converted to ${baseCurrency()} at sync-time rates (shown ${moneyBasis()})`)}>
             {trendAxis.length ? (
               <TrendChart height={300} x={trendAxis} series={trendSeries('proceeds')} format={(v) => fmtMoney(v)} axisFormat={fmtMoneyAxis} showTotal {...trendX} />
