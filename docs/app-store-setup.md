@@ -81,7 +81,7 @@ Sync starts only when all four values are present. With Docker, put the `.p8` fi
 
 - Sales reports cover whole **Pacific Time** days (Apple's definition) and are usually available the next morning Pacific Time. The newest report day is typically one to two days behind. `asc_sales.period` is that Pacific day, independent of your configured `timezone`.
 - A day with no sales eventually returns 404 from Apple and is recorded as `empty` in `asc_reports`.
-- Months with every day's daily report synced are summed from daily reports (so daily and monthly views stay identical); older or incomplete months fall back to Apple's monthly report once it appears in the first days of the next month.
+- Months with every day's daily report synced and converted are summed from daily reports (so daily and monthly views stay identical); older or incomplete months fall back to Apple's monthly report once it appears in the first days of the next month.
 - Analytics reports lag about two to three days and each delivery may revise the previous few days.
 - The portfolio metric fills the gap after the newest report day with real-time notifications (`live_after_report`).
 - If the newest daily report is older than `alerts.report_stale_days` (default 3), an alert is sent; check that the key is still valid.

@@ -105,7 +105,7 @@ func TestPortfolio(t *testing.T) {
 	}
 }
 
-func TestPortfolioCompleteDailyAndMTDSparkline(t *testing.T) {
+func TestPortfolioCompleteDailyAnd30DayWindow(t *testing.T) {
 	s, err := store.Open(filepath.Join(t.TempDir(), "p2.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -195,21 +195,101 @@ func TestPortfolioCompleteDailyAndMTDSparkline(t *testing.T) {
 		t.Errorf("year trend total = %v, want 325.83", got)
 	}
 
-	// Sparkline daily table must cover only the current month (12-01..12-02), never leaking November peaks under ¥0.00.
+	// portfolio.daily keeps the documented 30-day window ending on latest_report_day (11-03..12-02).
 	daily := table(t, yearRes, "daily")
-	if len(daily.Rows) != 2 {
-		t.Fatalf("daily rows = %d, want 2 (month to date)", len(daily.Rows))
+	if len(daily.Rows) != 30 {
+		t.Fatalf("daily rows = %d, want 30 (last 30 report days)", len(daily.Rows))
 	}
-	wantDays := [][3]string{{"2026-12-01", "0", "10"}, {"2026-12-02", "0", "8"}}
-	for i, w := range wantDays {
-		if got := fmt.Sprint(daily.Rows[i][0]); got != w[0] {
-			t.Errorf("daily[%d].day = %s, want %s", i, got, w[0])
+	if first, last := fmt.Sprint(daily.Rows[0][0]), fmt.Sprint(daily.Rows[29][0]); first != "2026-11-03" || last != "2026-12-02" {
+		t.Errorf("daily range = %s..%s, want 2026-11-03..2026-12-02", first, last)
+	}
+	wantRows := []struct {
+		idx            int
+		day, proc, dls string
+	}{
+		{2, "2026-11-05", "200", "0"},
+		{15, "2026-11-18", "75.83", "0"},
+		{28, "2026-12-01", "0", "10"},
+		{29, "2026-12-02", "0", "8"},
+	}
+	for _, w := range wantRows {
+		r := daily.Rows[w.idx]
+		if got := fmt.Sprint(r[0]); got != w.day {
+			t.Errorf("daily[%d].day = %s, want %s", w.idx, got, w.day)
 		}
-		if got := fmt.Sprint(daily.Rows[i][1]); got != w[1] {
-			t.Errorf("daily[%d].proceeds = %s, want %s", i, got, w[1])
+		if got := fmt.Sprint(r[1]); got != w.proc {
+			t.Errorf("daily[%d].proceeds = %s, want %s", w.idx, got, w.proc)
 		}
-		if got := fmt.Sprint(daily.Rows[i][2]); got != w[2] {
-			t.Errorf("daily[%d].downloads = %s, want %s", i, got, w[2])
+		if got := fmt.Sprint(r[2]); got != w.dls {
+			t.Errorf("daily[%d].downloads = %s, want %s", w.idx, got, w.dls)
 		}
+	}
+}
+
+func TestPortfolioDailyMissingProceedsFallsBackToMonthly(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "p3.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.UpsertASCApps([]store.ASCApp{{AppleID: "1", BundleID: "a.app", SKU: "a", Name: "A"}})
+	f := func(v float64) *float64 { return &v }
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// All 30 days of November are ok/empty, but one daily sale has Proceeds = nil (missing FX rate).
+	for d := 1; d <= 30; d++ {
+		day := fmt.Sprintf("2026-11-%02d", d)
+		if d == 10 {
+			must(s.ReplaceSales("DAILY", day, "ok", []store.SalesRecord{{
+				BundleID: "a.app", SKU: "a.pro", ProductType: "IA1", Category: "iap",
+				Units: 1, ProceedsPerUnit: 100, Proceeds: nil,
+			}}))
+		} else {
+			must(s.ReplaceSales("DAILY", day, "empty", nil))
+		}
+	}
+	// Monthly report has converted proceeds of 100 and must be kept as the fallback.
+	must(s.ReplaceSales("MONTHLY", "2026-11", "ok", []store.SalesRecord{{
+		BundleID: "a.app", SKU: "a.pro", ProductType: "IA1", Category: "iap",
+		Units: 1, ProceedsPerUnit: 100, Proceeds: f(100.00),
+	}}))
+	must(s.ReplaceSales("DAILY", "2026-12-01", "empty", nil))
+
+	res, err := Run(context.Background(), s.ReadOnly(), "portfolio", Params{App: "x", Env: "production", Today: "2026-12-02"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kpi := map[string][]any{}
+	for _, r := range table(t, res, "kpis").Rows {
+		kpi[fmt.Sprint(r[0])] = r
+	}
+	for _, key := range []string{"last_month_proceeds", "ytd_proceeds", "last_12m_proceeds", "all_time_proceeds"} {
+		if got := fmt.Sprint(kpi[key][1]); got != "100" {
+			t.Errorf("%s = %s, want 100 (monthly fallback when daily proceeds are NULL)", key, got)
+		}
+	}
+	var novTrend float64
+	for _, r := range table(t, res, "trend").Rows {
+		if fmt.Sprint(r[0]) == "2026-11" {
+			novTrend += r[2].(float64)
+		}
+	}
+	if novTrend != 100 {
+		t.Errorf("2026-11 trend proceeds = %v, want 100", novTrend)
+	}
+	apps := map[string][]any{}
+	for _, r := range table(t, res, "apps").Rows {
+		apps[fmt.Sprint(r[0])] = r
+	}
+	if got := fmt.Sprint(apps["a.app"][5]); got != "100" {
+		t.Errorf("a.app last_month_proceeds = %s, want 100", got)
+	}
+	if got := fmt.Sprint(apps["a.app"][6]); got != "100" {
+		t.Errorf("a.app last_12m_proceeds = %s, want 100", got)
 	}
 }

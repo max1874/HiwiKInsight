@@ -90,7 +90,8 @@ export function PortfolioPage() {
   const trend = rows<Row>(q.data, 'trend')
   const byDay = period?.granularity === 'day'
   const reportDay = String(period?.through_day ?? meta.today)
-  const daily = rows<Row>(q.data, 'daily')
+  const reportMonth = String(period?.this_month ?? reportDay.slice(0, 7))
+  const mtdDaily = rows<Row>(q.data, 'daily').filter((d) => String(d.day).startsWith(`${reportMonth}-`))
   const feed = rows<Row>(q.data, 'feed')
   // Store conversion: analytics reports, fixed to the last 28 days ending on the latest report day
   const sq = useQuery({
@@ -283,14 +284,14 @@ export function PortfolioPage() {
         <>
           <KpiRow>
             <KpiCard label={t('本月至今到手', 'Proceeds MTD')} value={fmtMoney(k('mtd_proceeds').current)} current={k('mtd_proceeds').current} previous={k('mtd_proceeds').previous}
-              spark={daily.map((d) => num(d.proceeds))} sparkColor="var(--money)"
+              spark={mtdDaily.map((d) => num(d.proceeds))} sparkColor="var(--money)"
               info={t(`${Number(String(period?.this_month ?? '').slice(5))} 月 1 日至 ${String(period?.through_day).slice(5)} 的到手收入（已扣佣金与税，${moneyBasis()}），对比上月同期`,
                 `Proceeds from ${fmtMonth(Number(String(period?.this_month ?? '').slice(5)))} 1 to ${String(period?.through_day).slice(5)} (net of commission and tax, ${moneyBasis()}), vs. same period last month`)} />
             <KpiCard label={t('上月到手', 'Proceeds last month')} value={fmtMoney(k('last_month_proceeds').current)} info={t(`${fmtMonthLong(String(period?.last_month))}全月`, `All of ${fmtMonthLong(String(period?.last_month))}`)} />
             <KpiCard label={t('今年累计', 'Year to date')} value={fmtMoney(k('ytd_proceeds').current)} info={t('今年 1 月至今的到手收入', 'Proceeds since January this year')} />
             <KpiCard label={t('近 12 个月', 'Last 12 months')} value={fmtMoney(k('last_12m_proceeds').current)} info={t(`含本月；有记录以来累计 ${fmtMoney(k('all_time_proceeds').current)}`, `Includes this month; all-time total ${fmtMoney(k('all_time_proceeds').current)}`)} />
             <KpiCard label={t('本月下载', 'Downloads MTD')} value={fmtInt(k('mtd_downloads').current)} current={k('mtd_downloads').current} previous={k('mtd_downloads').previous}
-              spark={daily.map((d) => num(d.downloads))} sparkColor="var(--c5)" info={t('首次下载（不含重新下载、更新）', 'First-time downloads (excludes redownloads and updates)')} />
+              spark={mtdDaily.map((d) => num(d.downloads))} sparkColor="var(--c5)" info={t('首次下载（不含重新下载、更新）', 'First-time downloads (excludes redownloads and updates)')} />
             <KpiCard label={t('本月付费笔数', 'Paid units MTD')} value={fmtInt(k('mtd_paid_units').current)} current={k('mtd_paid_units').current} previous={k('mtd_paid_units').previous}
               info={t('买断、订阅（含续订）与付费下载的笔数', 'One-time purchases, subscriptions (incl. renewals) and paid downloads')} />
             <KpiCard label={t('本月退款', 'Refunds MTD')} value={fmtInt(k('mtd_refunds').current)} suffix={t('笔', '')} current={k('mtd_refunds').current} previous={k('mtd_refunds').previous} inverse
