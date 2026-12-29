@@ -1,8 +1,8 @@
-// Settings: appearance, language, display currency (stored in this browser only), and sign-out
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { api } from '../api'
+import { AppOrderSettings } from '../components/AppOrderSettings'
 import { Page } from '../components/Layout'
 import { Card, Segmented, Select } from '../components/ui'
 import { useTheme, type ThemeChoice } from '../theme'
@@ -40,6 +40,9 @@ export function SettingsPage() {
     { value: 'en', label: 'English' },
   ]
   const me = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 5 * 60_000 })
+  const subtitle = t('外观、语言和币种只保存在当前浏览器。', 'Appearance, language and currency are saved in this browser. ')
+    + (me.data?.auth ? t('App 排序随账户同步。', 'App order syncs with your account.')
+      : t('App 排序保存在服务器上。', 'App order is saved on the server.'))
   const [signingOut, setSigningOut] = useState(false)
   const signOut = async () => {
     setSigningOut(true)
@@ -60,7 +63,7 @@ export function SettingsPage() {
       : t(`1 ${base} ≈ ${rate.toFixed(4)} ${shown}，按今日汇率折算，历史金额仅供参考`, `1 ${base} ≈ ${rate.toFixed(4)} ${shown} at today's rate; historical amounts are approximate`)
 
   return (
-    <Page title={t('设置', 'Settings')} subtitle={t('外观、语言与币种只保存在当前浏览器', 'Appearance, language and currency are saved in this browser only')} hideFilters>
+    <Page title={t('设置', 'Settings')} subtitle={subtitle} hideFilters>
       <div className="flex max-w-2xl flex-col gap-4 sm:gap-5">
         <Card title={t('外观', 'Appearance')}>
           <Row label={t('主题', 'Theme')}>
@@ -85,6 +88,7 @@ export function SettingsPage() {
             />
           </Row>
         </Card>
+        <AppOrderSettings />
         <Card title={t('报告', 'Reports')}>
           <Row label={t('报告预览', 'Report preview')} hint={t('在新标签页中打开邮件报告的 HTML 预览', 'Open the HTML preview of the email report in a new tab')}>
             <div className="flex gap-2">

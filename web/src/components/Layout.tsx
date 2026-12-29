@@ -3,14 +3,17 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router'
 import clsx from 'clsx'
 import {
-  Activity, Boxes, Calendar, ChartPie, LayoutDashboard, Menu, Radar, Repeat,
+  Activity, Boxes, Calendar, ChartPie, ChartSpline, LayoutDashboard, Menu, Radar, Repeat,
   Settings, Smartphone, Store, TriangleAlert, Users, Wallet, X,
 } from 'lucide-react'
 import { envOptions, rangeOptions, useFilters, useMeta, type Env } from '../data'
-import { t } from '../prefs'
+import { addDays } from '../format'
+import { pinRank, t, usePrefs } from '../prefs'
+import { AppIcon } from './AppIcon'
 import { Badge, Segmented, Select } from './ui'
 
-export const portfolioItem = () => ({ to: '/', label: t('经营总览', 'Portfolio'), icon: ChartPie })
+export const portfolioItem = () => ({ to: '/', label: t('商店经营', 'Store performance'), icon: ChartPie })
+export const globalItem = () => ({ to: '/global', label: t('用户活跃', 'User activity'), icon: ChartSpline })
 
 export const settingsItem = () => ({ to: '/settings', label: t('设置', 'Settings'), icon: Settings })
 
@@ -64,7 +67,9 @@ function NavList({ onNavigate, compact }: { onNavigate?: () => void; compact?: b
   const { keep } = useFilters()
   return (
     <nav className="flex flex-col gap-0.5">
+      {!compact && <div className="px-2.5 pb-1 text-caption font-semibold text-text-3">{t('全部 App', 'All apps')}</div>}
       <NavItem item={portfolioItem()} query="" compact={compact} onNavigate={onNavigate} />
+      <NavItem item={globalItem()} query="" compact={compact} onNavigate={onNavigate} />
       <div className={clsx('my-2 border-t border-border', compact && 'mx-1')} />
       {!compact && <div className="px-2.5 pb-1 text-caption font-semibold text-text-3">{t('单个 App', 'Per App')}</div>}
       {navItems().map((item) => <NavItem key={item.to} item={item} query={keep} compact={compact} onNavigate={onNavigate} />)}
@@ -221,34 +226,56 @@ export function Page({ title, subtitle, children, hideFilters, hideEnv, actions 
 function FilterBar({ hideEnv }: { hideEnv?: boolean }) {
   const f = useFilters()
   const meta = useMeta()
-  const [custom, setCustom] = useState(false)
+  const { pinnedApps } = usePrefs()
+  const apps = [...meta.apps].sort((a, b) => pinRank(pinnedApps, a.bundle) - pinRank(pinnedApps, b.bundle))
   return (
     <div className="scroll-thin -mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
       <Select
         ariaLabel={t('选择 App', 'Select app')}
-        className="w-32 shrink-0"
+        searchable={apps.length > 10}
+        searchPlaceholder={t('搜索 App', 'Search apps')}
+        className="w-36 shrink-0"
         value={f.app}
-        options={meta.apps.map((a) => ({ value: a.key, label: a.name }))}
+        options={apps.map((a) => ({ value: a.key, label: a.name, icon: <AppIcon app={a} size={20} /> }))}
         onChange={(v) => f.set({ app: v })}
       />
       {!hideEnv && <Segmented<Env> value={f.env} options={envOptions()} onChange={(v) => f.set({ env: v === 'production' ? null : v })} ariaLabel={t('环境', 'Environment')} />}
-      <div className="relative flex shrink-0 items-center gap-1">
-        <Segmented
-          value={f.range}
-          options={[...rangeOptions(), ...(f.range === 'custom' ? [{ value: 'custom', label: `${f.from.slice(5)} ~ ${f.to.slice(5)}` }] : [])]}
-          onChange={(v) => v !== 'custom' && f.set({ range: v === '28' ? null : v, from: null, to: null })}
-          ariaLabel={t('时间范围', 'Date range')}
-        />
-        <button
-          type="button"
-          aria-label={t('自定义日期', 'Custom dates')}
-          onClick={() => setCustom((v) => !v)}
-          className={clsx('press flex size-8 items-center justify-center rounded-full hover:bg-fill', custom || f.range === 'custom' ? 'text-primary' : 'text-text-2')}
-        >
-          <Calendar size={16} strokeWidth={1.75} />
-        </button>
-        {custom && <DateRangePopover from={f.from} to={f.to} max={f.today} onApply={(from, to) => f.set({ from, to, range: null })} onClose={() => setCustom(false)} />}
-      </div>
+      <DateRangeControl value={f.range} from={f.from} to={f.to} max={f.today}
+        onPreset={(v) => f.set({ range: v === '28' ? null : v, from: null, to: null })}
+        onApply={(from, to) => f.set({ from, to, range: null })} />
+    </div>
+  )
+}
+
+export function DateRangeControl({ value, from, to, max, includeToday, onPreset, onApply }: {
+  value: string
+  from: string
+  to: string
+  max: string
+  includeToday?: boolean
+  onPreset: (value: string) => void
+  onApply: (from: string, to: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const custom = value === 'custom'
+  const options = [
+    ...(includeToday ? [{ value: 'today', label: t('今日', 'Today') }] : []),
+    ...rangeOptions(),
+    ...(custom ? [{ value: 'custom', label: includeToday ? t('自定义', 'Custom') : `${from.slice(5)} ~ ${to.slice(5)}` }] : []),
+  ]
+  return (
+    <div className="relative flex max-w-full shrink-0 items-center gap-1">
+      <Segmented value={value} options={options} ariaLabel={t('时间范围', 'Date range')}
+        onChange={(v) => {
+          setOpen(v === 'custom')
+          if (v !== 'custom') onPreset(v)
+        }} />
+      <button type="button" aria-label={t('自定义日期', 'Custom dates')} aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={clsx('press flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-fill', open || custom ? 'text-primary' : 'text-text-2')}>
+        <Calendar size={16} strokeWidth={1.75} />
+      </button>
+      {open && <DateRangePopover from={from} to={to} max={max} onApply={onApply} onClose={() => setOpen(false)} />}
     </div>
   )
 }
@@ -266,18 +293,25 @@ export function DateRangePopover({ from: from0, to: to0, max, onApply, onClose }
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const onDoc = (e: MouseEvent) => !ref.current?.parentElement?.contains(e.target as Node) && onClose()
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [onClose])
-  const valid = from && to && from <= to && to <= max
-  const input = 'h-9 w-full rounded-sm border border-transparent bg-fill px-2.5 text-small text-text outline-none focus:border-primary'
+  const tooLong = from && to && to > addDays(from, 400)
+  const valid = from && to && from <= to && to <= max && !tooLong
+  const input = 'h-9 w-full min-w-0 rounded-sm border border-transparent bg-fill px-2 text-small text-text outline-none focus:border-primary'
   return (
-    <div ref={ref} className="material-pop pop-in fixed inset-x-4 top-32 z-40 origin-top rounded-lg p-4 sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-72 sm:origin-top-right">
+    <div ref={ref} role="dialog" aria-label={t('自定义日期', 'Custom dates')} className="material-pop pop-in fixed inset-x-4 top-32 z-40 origin-top rounded-lg p-4 sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-80 sm:origin-top-right">
       <div className="mb-3 text-heading text-text">{t('自定义日期', 'Custom dates')}</div>
       <div className="grid grid-cols-2 gap-2">
         <label className="text-caption text-text-3">{t('开始', 'Start')}<input type="date" value={from} max={max} onChange={(e) => setFrom(e.target.value)} className={clsx(input, 'mt-1')} /></label>
         <label className="text-caption text-text-3">{t('结束', 'End')}<input type="date" value={to} max={max} onChange={(e) => setTo(e.target.value)} className={clsx(input, 'mt-1')} /></label>
       </div>
+      {tooLong && <p role="alert" className="mt-2 text-small text-danger">{t('起止日期最多相隔 400 天', 'Start and end dates must be at most 400 days apart.')}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <button type="button" onClick={onClose} className="press h-8 rounded-full px-4 text-small font-medium text-primary hover:bg-fill">{t('取消', 'Cancel')}</button>
         <button

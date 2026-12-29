@@ -6,6 +6,67 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.6.0] — 2026-12-29
+
+### Added
+
+- The All apps group separates Store performance from User activity. User activity compares all or pinned apps over today, 7, 28, 90 days or a custom date range. The `global_activity` metric provides daily and cumulative counts alongside the preceding period. The seven-day `global_week` metric remains available.
+- User activity starts with five active apps and lets you choose up to eight for the chart, toggle the remaining apps as a group and search the full ranking. The app picker adds search above ten apps. Settings supports drag and drop for pinned apps.
+- Set default pins with `dashboard.pinned_apps`. Settings saves personal app order on the server and can import pins from the current browser. The app picker and cross-app tables honor this order and show App Store icons.
+- The Store performance table for today keeps change badges, switches between percentages and absolute changes, and separates paywall viewers from sales.
+- Optional `apps[].dashboard_name` overrides an app's dashboard label without changing its identity or its name in notifications and reports.
+
+### Upgrade
+
+Existing configurations work unchanged. The SQLite schema stays at version 14. Save the previous configuration before enabling new options, since older binaries reject unknown keys. Back up `data_dir/app-order/` alongside SQLite to preserve personal pin lists.
+
+## [v1.5.1] — 2026-12-27
+
+### Fixed
+
+- Use complete, fresh iOS release history to identify test traffic before the first App Store release. Missing records, failed requests and expired data suspend negative matches. Verified SDK reports can arrive ahead of the release list.
+- Keep production acquisition and activity separate from test sessions, including delayed session endings. A later release of the same build leaves earlier events in their original environment.
+- Remove automatic historical reclassification at startup and during App Store Connect refreshes. Existing schema 1 clients remain supported.
+
+### Upgrade
+
+Back up the database before upgrading. Migration 14 rebuilds the `v_user_summary` view to scope activity and purchase information to the installation's environment. It leaves stored analytics rows unchanged. Query unresolved SDK events with `insight metric active_users --env unknown`.
+
+## [v1.5.0] — 2026-12-08
+
+### Added
+
+- Dashboard ranked lists now use pagination, showing every entry with its original details and a consistent bar scale across pages.
+- The Portfolio countries and regions list shows every territory with recorded proceeds or first-time downloads in the selected range. The `portfolio.countries` response includes all matching territories and sorts ties by country code.
+
+### Fixed
+
+- Country and region names in Portfolio and Acquisition now follow the selected language for standard App Store territory codes. Unknown codes remain visible as reported.
+
+## [v1.4.1] — 2026-12-08
+
+### Fixed
+
+- Portfolio month-to-date sparklines use the latest report month, while `portfolio.daily` continues to return a 30-day series.
+- Portfolio monthly totals use daily reports when every day is synced and proceeds are fully converted. They fall back to a monthly report when available for incomplete months.
+- The Portfolio live sales card labels gross sales before App Store fees.
+
+## [v1.4.0] — 2026-11-12
+
+### Added
+
+- `feishu` config: charges, refunds and Apple's test notification also go to one person through a Feishu or Lark app bot, with the estimated proceeds and this month's totals. Free trial starts are not sent. `base_url` must be `https://`; a trailing slash is dropped.
+- `appstore_events.offer_type` and `offer_identifier` (migration v12): the offer each transaction used, from Apple's `offerType` and `offerIdentifier`. Rows stored earlier have `0` and `''`.
+- `notification_deliveries` (migration v13): transaction messages are queued per channel and sent by a background loop, so email and Feishu each retry on their own (after 1 min, 5 min, 30 min, 2 h, 6 h and 24 h) and neither is sent twice because the other failed.
+
+### Changed
+
+- The App Store notification endpoint answers 200 once the transaction and its messages are stored, and 500 only when they could not be stored. A failed email no longer makes Apple resend the notification. Without SMTP, transaction emails are no longer logged as skipped.
+
+### Fixed
+
+- Only a subscription that starts at price 0 without an offer code counts as a free trial. A price-0 one-time purchase used to show as "Trial started" in the live feed, the Today view, reports and transaction emails; it is now counted as neither a trial nor a sale, and labeled "Code redeemed" (with the code's campaign name in the live feed) when an offer code was used, otherwise "Free".
+
 ## [v1.3.0] — 2026-11-09
 
 ### Changed
@@ -69,7 +130,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Deployment assets: multi-arch container image on GHCR, Docker Compose with Caddy, systemd unit, nginx example, release archives for linux and darwin (amd64, arm64).
 - Documentation in `docs/`, `AGENTS.md` for AI coding agents, English and Chinese READMEs.
 
-[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.6.0...HEAD
+[v1.6.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.5.1...v1.6.0
+[v1.5.1]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.5.0...v1.5.1
+[v1.5.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.1...v1.5.0
+[v1.4.1]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.0...v1.4.1
+[v1.4.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.3.0...v1.4.0
 [v1.3.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.2.0...v1.3.0
 [v1.2.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.1.2...v1.2.0
 [v1.1.2]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.1.1...v1.1.2

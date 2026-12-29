@@ -34,6 +34,7 @@ All queries run on a read-only SQLite connection (`mode=ro` and `query_only`), s
 |---|---|
 | `GET /v1/query/describe` | Semantic layer as Markdown |
 | `GET /v1/query/meta` | Apps, today's date, time zone, currency, exchange rates |
+| `GET /v1/query/app-icon/{key}` | Cached App Store icon for a configured app |
 | `GET /v1/query/metric/{name}` | Run a built-in metric |
 | `POST /v1/query/sql` | Run read-only SQL |
 | `GET /v1/query/user/{install_id}` | One user's summary, calendar and recent events |
@@ -92,6 +93,12 @@ curl -s -H "Authorization: Bearer demo-token" https://insight.example.com/v1/que
 
 Apps are in config order with their resolved palette color. `fx` holds the exchange rates (1 base unit = N units) for the dashboard's display currencies; it may be empty until rates are fetched.
 
+An app can also have a `dashboard_name` label and a versioned, same-origin `icon_url`. While `icons_pending` is true, the server is refreshing its icon cache after startup. The dashboard can render immediately and refresh this metadata when the icons are ready.
+
+### GET /v1/query/app-icon/{key}
+
+Use the `icon_url` from `meta` with the same credentials as other queries. This endpoint returns an 84 × 84 PNG from the local cache. An unknown app key or missing icon returns HTTP 404. Requests never trigger a download from Apple.
+
 ### GET /v1/query/metric/{name}
 
 Query parameters:
@@ -99,7 +106,7 @@ Query parameters:
 | Parameter | Default | Meaning |
 |---|---|---|
 | `app` | first configured app | App key |
-| `env` | `production` | `production`, `sandbox` or `xcode` |
+| `env` | `production` | `production`, `sandbox`, `xcode` or `unknown` |
 | `from` | `to` minus 29 days | First day, `YYYY-MM-DD`, reporting time zone, inclusive |
 | `to` | today | Last day, inclusive |
 | `limit` | metric-specific | Used by `users` |
@@ -115,7 +122,7 @@ curl -s -H "Authorization: Bearer demo-token" \
 ```json
 {
   "metric": "active_users",
-  "definition": "Daily DAU (distinct install_ids with any event that day), WAU (trailing 7 days including the day), MAU (trailing 30 days), stickiness DAU/MAU, and the number of truly new users that day (first download day = first seen day)",
+  "definition": "Daily DAU (distinct install_ids with any event that day), WAU (trailing 7 days including the day), MAU (trailing 30 days), stickiness DAU/MAU, and the number of truly new users that day (acquisition day = first seen day, using first production activity for production)",
   "app": "pawprint",
   "env": "production",
   "from": "2026-10-01",

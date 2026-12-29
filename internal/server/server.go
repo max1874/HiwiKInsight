@@ -4,7 +4,7 @@
 //	POST /v1/appstore/notifications   App Store Server Notifications V2
 //	     /v1/query/*                  read-only query API (bearer token or dashboard session)
 //	     /v1/auth/*                   dashboard sign-in
-//	     /v1/admin/*                  report preview and resend (dashboard session)
+//	     /v1/admin/*                  reports and app order (dashboard session)
 //	     /dashboard/*                 web dashboard
 //	GET  /healthz                     liveness probe
 //
@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/RedHiwiK/HiwiKInsight/internal/asc"
@@ -27,6 +28,7 @@ import (
 	"github.com/RedHiwiK/HiwiKInsight/internal/catalog"
 	"github.com/RedHiwiK/HiwiKInsight/internal/config"
 	"github.com/RedHiwiK/HiwiKInsight/internal/dashboard"
+	"github.com/RedHiwiK/HiwiKInsight/internal/feishu"
 	"github.com/RedHiwiK/HiwiKInsight/internal/fx"
 	"github.com/RedHiwiK/HiwiKInsight/internal/i18n"
 	"github.com/RedHiwiK/HiwiKInsight/internal/ingest"
@@ -47,14 +49,17 @@ type Server struct {
 	Store   *store.Store
 	Handler http.Handler
 
-	writer   *store.Writer
-	sender   mailer.Sender
-	rates    *fx.Rates
-	reports  *report.Scheduler
-	alerter  *report.Alerter
-	ascCfg   asc.Config
-	ingest   *ingest.Handler
-	appByKey map[string]string // app key → bundle ID
+	writer     *store.Writer
+	sender     mailer.Sender
+	outbox     *notify.Outbox // transaction messages, per channel
+	rates      *fx.Rates
+	reports    *report.Scheduler
+	alerter    *report.Alerter
+	ascCfg     asc.Config
+	icons      asc.IconCache
+	iconsReady chan struct{}
+	ingest     *ingest.Handler
+	appByKey   map[string]string // app key → bundle ID
 }
 
 // New applies global settings (time zone, language, currency), opens the database and builds the routes.
@@ -103,7 +108,16 @@ func New(cfg *config.Config) (*Server, error) {
 		return nil, err
 	}
 
-	notifier := notify.New(cfg, st, s.sender, s.rates)
+	var channels []notify.Channel
+	if cfg.Mail.Enabled() {
+		channels = append(channels, notify.MailChannel(s.sender))
+	}
+	if f := cfg.Feishu; f.Enabled() {
+		channels = append(channels, notify.ChatChannel("feishu",
+			&feishu.Sender{BaseURL: f.BaseURL, AppID: f.AppID, AppSecret: f.AppSecret, OpenID: f.OpenID}))
+	}
+	s.outbox = notify.NewOutbox(st, channels...)
+	notifier := notify.New(cfg, st, s.outbox, s.rates)
 	contexts := map[string]string{}
 	for _, a := range cfg.Apps {
 		for k, v := range a.PaywallContexts {
@@ -141,6 +155,12 @@ func New(cfg *config.Config) (*Server, error) {
 	mux.Handle("POST /v1/appstore/notifications", notifier)
 	mux.Handle("POST /v1/events", s.ingest)
 	q := query.New(st.ReadOnly(), cfg, cat)
+	s.icons = asc.IconCache(filepath.Join(cfg.DataDir, "app-icons"))
+	q.IconPath = s.icons.Path
+	if s.ascCfg.Enabled() && *cfg.Dashboard.Enabled {
+		s.iconsReady = make(chan struct{})
+		q.IconsReady = s.iconsReady
+	}
 	q.Allow = au.Allowed
 	q.Rates = func() map[string]float64 { return s.rates.Snapshot(DisplayCurrencies...) }
 	q.Register(mux)
@@ -148,6 +168,9 @@ func New(cfg *config.Config) (*Server, error) {
 	mux.HandleFunc("GET /v1/admin/report/preview", au.Require(s.reportPreview))
 	mux.HandleFunc("POST /v1/admin/report/send", au.Require(s.reportSend))
 	if *cfg.Dashboard.Enabled {
+		order := appOrderHandler(cfg, au)
+		mux.HandleFunc("GET /v1/admin/app-order", order)
+		mux.Handle("PUT /v1/admin/app-order", http.NewCrossOriginProtection().Handler(order))
 		dashboard.New(web.Dist).Register(mux)
 		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/dashboard/", http.StatusFound)
@@ -162,19 +185,12 @@ func New(cfg *config.Config) (*Server, error) {
 func (s *Server) Start() {
 	cfg := s.Config
 	go s.purgeLoop()
+	s.outbox.Loop()
 	if *cfg.Reports.Daily || *cfg.Reports.Weekly {
 		go s.reports.Loop()
 	}
 	if *cfg.Alerts.Enabled {
 		go s.alerter.Loop()
-	}
-	// TestFlight data from development devices that fell back to production is moved to sandbox (idempotent)
-	for _, a := range cfg.Apps {
-		if n, err := s.Store.ReclassifyMixedInstalls(a.Key); err != nil {
-			slog.Error("reclassify mixed installs", "app", a.Key, "error", err)
-		} else if n > 0 {
-			slog.Info("reclassified dev-device events to sandbox", "app", a.Key, "events", n)
-		}
 	}
 	s.rates.Snapshot(DisplayCurrencies...) // warm the exchange-rate cache
 	if !s.ascCfg.Enabled() {
@@ -183,15 +199,34 @@ func (s *Server) Start() {
 	}
 	c, err := asc.NewClient(s.ascCfg)
 	if err != nil {
+		if s.iconsReady != nil {
+			close(s.iconsReady)
+		}
 		slog.Error("app_store_connect disabled", "error", err)
 		return
 	}
+	if s.iconsReady != nil {
+		go s.refreshIcons(c)
+	}
 	go asc.NewSyncer(c, s.Store, s.rates).Loop()
-	// Released builds: production events from builds never released on the App Store are TestFlight data
+	// Release history is evidence for incoming batches only.
 	releases := asc.NewReleases()
-	go releases.Loop(c, s.Store, s.appByKey)
+	go releases.Loop(c, s.appByKey)
 	s.ingest.Released = func(app, version, build string) (bool, bool) {
 		return releases.Released(s.appByKey[app], version, build)
+	}
+}
+
+// Icon downloads must not hold up release classification or report imports.
+func (s *Server) refreshIcons(c *asc.Client) {
+	for first := true; ; first = false {
+		if err := s.icons.Refresh(c, s.appByKey); err != nil {
+			slog.Warn("app icon refresh failed", "error", err)
+		}
+		if first {
+			close(s.iconsReady)
+		}
+		time.Sleep(6 * time.Hour)
 	}
 }
 

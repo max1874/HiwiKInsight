@@ -21,7 +21,7 @@
 
 HiwiKInsight is one Go binary with an embedded SQLite database (pure Go, no cgo). It receives anonymous usage events from the [HiwiKInsightKit](https://github.com/RedHiwiK/hiwikinsight-ios) Swift SDK, verifies App Store Server Notifications V2 in real time (and links each purchase to the paywall that drove it), syncs App Store Connect sales and analytics reports, and serves a web dashboard, email reports, alerts, and a read-only query layer that Claude, Cursor or any MCP client can use directly. No third-party analytics service ever sees your users' data.
 
-![HiwiKInsight portfolio dashboard](docs/images/portfolio.png)
+![HiwiKInsight store performance dashboard](docs/images/portfolio.png)
 
 ## Try it in 60 seconds
 
@@ -46,11 +46,11 @@ Without Docker (Go 1.26+, Node 22, pnpm 10): `make demo`.
 - **Real-time revenue.** App Store Server Notifications V2 with full JWS verification, an email for every transaction, refunds netted out, amounts converted to your base currency.
 - **Purchase attribution.** The SDK passes a UUID as StoreKit's `appAccountToken`; when Apple's notification arrives, HiwiKInsight knows which paywall, product, app version and install day led to the purchase.
 - **App Store Connect sync.** Sales reports (proceeds after commission, downloads, refunds; up to 365 days of daily and 36 months of monthly history) and analytics reports (impressions, product page views and first-time downloads by source and country).
-- **15 built-in metrics with fixed definitions.** DAU/WAU/MAU and stickiness, active-day distribution, retention cohorts of truly new users, new/returning/resurrected/churned users, module and screen usage, paywall funnel, revenue attribution, device/OS/region distribution, sessions, user tiers, event trends, errors, a portfolio across all apps and the store conversion funnel. See [docs/metrics.md](docs/metrics.md).
-- **Web dashboard.** 13 pages, English and Chinese, light and dark mode, display-currency switching, sign-in with bcrypt passwords.
+- **Built-in metrics with fixed definitions.** DAU/WAU/MAU and stickiness, active-day distribution, retention cohorts of truly new users, new/returning/resurrected/churned users, module and screen usage, paywall funnel, revenue attribution, device/OS/region distribution, sessions, user tiers, event trends, errors, cross-app activity, store performance and the store conversion funnel. See [docs/metrics.md](docs/metrics.md).
+- **Web dashboard.** Compare store performance and user activity across apps, pin favorites in Settings and drill into individual apps. Supports English and Chinese, light and dark mode, display-currency switching and sign-in with bcrypt passwords.
 - **Email reports and alerts.** Daily and weekly reports; alerts for failed purchases, payment errors, new or spiking errors, stale App Store Connect reports and apps that stop sending events.
 - **AI-native query layer.** A `describe` endpoint that documents tables, views, conventions, event catalogs and metrics; metric, SQL and user endpoints; the `insight` CLI; a built-in MCP server (`insight mcp`); and a Claude Code skill. All of it is read-only.
-- **Easy to operate.** One static binary or one container, one YAML file, one SQLite file to back up.
+- **Easy to operate.** One static binary or container, one YAML file and a data directory for the SQLite database and dashboard preferences.
 
 ## Screenshots
 

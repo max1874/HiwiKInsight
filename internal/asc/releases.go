@@ -1,23 +1,16 @@
 package asc
 
-// Released build list: a fallback for environment detection.
-//
-// The SDK uses AppTransaction to tell App Store from TestFlight. When AppTransaction fails (e.g. noAccount on
-// iOS 27 TestFlight devices) and there is no receipt file, the SDK can only fall back to production, and TestFlight
-// data would be counted as real users. The server checks again whether the build was ever released on the App Store:
-// data marked production whose build was never released is always recorded as sandbox.
-
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
-
-	"github.com/RedHiwiK/HiwiKInsight/internal/store"
 )
 
-const releasesEvery = 15 * time.Minute // a newly released version is recognized within 15 minutes
+const releasesEvery = 15 * time.Minute
 
 // Version states that are (or are becoming) publicly available; in review, pending developer release, etc. do not count
 var releasedStates = map[string]bool{
@@ -30,7 +23,26 @@ var releasedStates = map[string]bool{
 	"DEVELOPER_REMOVED_FROM_SALE": true,
 }
 
-// ReleasedBuilds returns "version|build" for every released version of an app.
+// Only explicit pre-release states establish that an iOS version has never shipped.
+// An unknown state cannot justify a negative match.
+var preReleaseStates = map[string]bool{
+	"PREPARE_FOR_SUBMISSION":        true,
+	"READY_FOR_REVIEW":              true,
+	"WAITING_FOR_REVIEW":            true,
+	"IN_REVIEW":                     true,
+	"REJECTED":                      true,
+	"METADATA_REJECTED":             true,
+	"DEVELOPER_REJECTED":            true,
+	"INVALID_BINARY":                true,
+	"WAITING_FOR_EXPORT_COMPLIANCE": true,
+	"PENDING_DEVELOPER_RELEASE":     true,
+	"PENDING_APPLE_RELEASE":         true,
+}
+
+var errIncompleteReleases = errors.New("incomplete App Store version history")
+
+// ReleasedBuilds returns a complete list of "version|build" pairs. An empty
+// successful result requires actual pre-release records for this platform.
 func (c *Client) ReleasedBuilds(appID string) ([]string, error) {
 	q := url.Values{
 		"filter[platform]":         {"IOS"},
@@ -43,8 +55,15 @@ func (c *Client) ReleasedBuilds(appID string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseReleases(body)
+}
+
+func parseReleases(body []byte) ([]string, error) {
 	var resp struct {
-		Data []struct {
+		Links struct{ Next string }
+		Meta  struct{ Paging struct{ Total *int } }
+		Data  []struct {
+			ID, Type   string
 			Attributes struct {
 				VersionString   string `json:"versionString"`
 				AppStoreState   string `json:"appStoreState"`
@@ -53,7 +72,7 @@ func (c *Client) ReleasedBuilds(appID string) ([]string, error) {
 			Relationships struct {
 				Build struct {
 					Data *struct {
-						ID string `json:"id"`
+						ID, Type string
 					} `json:"data"`
 				} `json:"build"`
 			} `json:"relationships"`
@@ -67,90 +86,154 @@ func (c *Client) ReleasedBuilds(appID string) ([]string, error) {
 		} `json:"included"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, err
+		return nil, errIncompleteReleases
+	}
+	// A page of 200 rows or an empty platform query can omit old versions.
+	if len(resp.Data) == 0 || resp.Links.Next != "" || resp.Meta.Paging.Total == nil || *resp.Meta.Paging.Total != len(resp.Data) {
+		return nil, errIncompleteReleases
 	}
 	builds := map[string]string{}
 	for _, in := range resp.Included {
 		if in.Type == "builds" {
+			if in.ID == "" || strings.TrimSpace(in.Attributes.Version) == "" || builds[in.ID] != "" {
+				return nil, errIncompleteReleases
+			}
 			builds[in.ID] = in.Attributes.Version
 		}
 	}
-	var out []string
+	out := make([]string, 0, len(resp.Data))
+	seen := make(map[string]bool)
 	for _, v := range resp.Data {
 		a := v.Attributes
-		if !releasedStates[a.AppStoreState] && !releasedStates[a.AppVersionState] {
+		if v.Type != "appStoreVersions" || v.ID == "" || seen[v.ID] || strings.TrimSpace(a.VersionString) == "" {
+			return nil, errIncompleteReleases
+		}
+		seen[v.ID] = true
+		state := a.AppVersionState
+		if state == "" {
+			state = a.AppStoreState
+		}
+		if !releasedStates[state] && !preReleaseStates[state] {
+			return nil, errIncompleteReleases
+		}
+		if old := a.AppStoreState; old != "" && (releasedStates[state] != releasedStates[old] || preReleaseStates[state] != preReleaseStates[old]) {
+			return nil, errIncompleteReleases
+		}
+		if preReleaseStates[state] {
 			continue
 		}
-		if d := v.Relationships.Build.Data; d != nil && builds[d.ID] != "" {
-			out = append(out, a.VersionString+"|"+builds[d.ID])
+		d := v.Relationships.Build.Data
+		if d == nil || d.Type != "builds" || builds[d.ID] == "" {
+			return nil, errIncompleteReleases
 		}
+		out = append(out, a.VersionString+"|"+builds[d.ID])
 	}
 	return out, nil
 }
 
-// Releases is the in-memory released build list (bundle ID → set of "version|build"), refreshed periodically from App Store Connect.
-type Releases struct {
-	mu       sync.RWMutex
-	byBundle map[string]map[string]bool
+type releaseState uint8
+
+const (
+	unloaded releaseState = iota
+	requestFailed
+	incomplete
+	complete
+)
+
+type releaseHistory struct {
+	state   releaseState
+	checked time.Time
+	builds  map[string]bool
 }
 
-func NewReleases() *Releases { return &Releases{byBundle: map[string]map[string]bool{}} }
+// Releases caches evidence for new uploads only. A current build list cannot
+// date an old event relative to the first public release of the same binary.
+type Releases struct {
+	mu       sync.RWMutex
+	byBundle map[string]releaseHistory
+}
 
-// Released reports whether a build has been released; known = false means the list for this app is not loaded yet,
-// and callers must not reclassify based on it.
+func NewReleases() *Releases { return &Releases{byBundle: make(map[string]releaseHistory)} }
+
+// Released reports a negative match only while the entire history is fresh.
 func (r *Releases) Released(bundle, version, build string) (released, known bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	set, ok := r.byBundle[bundle]
-	if !ok || len(set) == 0 {
+	h := r.byBundle[bundle]
+	if h.state != complete || time.Since(h.checked) >= releasesEvery {
 		return false, false
 	}
-	return set[version+"|"+build], true
+	if len(h.builds) != 0 && (version == "" || build == "") {
+		return false, false
+	}
+	return h.builds[version+"|"+build], true
 }
 
-// Loop refreshes once at startup and then every 15 minutes; after each refresh, historical data mislabeled as
-// production is moved back to TestFlight (sandbox). apps maps analytics app keys → bundle IDs.
-func (r *Releases) Loop(c *Client, st *store.Store, apps map[string]string) {
-	for {
-		r.refresh(c, st, apps)
-		time.Sleep(releasesEvery)
-	}
-}
-
-func (r *Releases) refresh(c *Client, st *store.Store, apps map[string]string) {
-	list, err := c.Apps()
-	if err != nil {
-		slog.Error("asc releases refresh failed", "error", err)
-		return
-	}
-	for _, a := range list {
-		time.Sleep(requestGap)
-		builds, err := c.ReleasedBuilds(a.ID)
-		if err != nil {
-			slog.Error("asc releases refresh failed", "app", a.BundleID, "error", err)
-			continue
-		}
-		if len(builds) == 0 {
-			continue // empty list (never released, or an API problem): keep the old list and reclassify nothing
-		}
-		set := map[string]bool{}
+func (r *Releases) update(bundle string, builds []string, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := r.byBundle[bundle]
+	switch {
+	case errors.Is(err, errIncompleteReleases), err == nil && builds == nil:
+		h.state = incomplete
+	case err != nil:
+		h.state = requestFailed
+	default:
+		set := make(map[string]bool, len(builds))
 		for _, b := range builds {
 			set[b] = true
 		}
-		r.mu.Lock()
-		r.byBundle[a.BundleID] = set
-		r.mu.Unlock()
+		// A known release disappearing cannot turn an app back into a draft.
+		for b := range h.builds {
+			if !set[b] {
+				h.state = incomplete
+				r.byBundle[bundle] = h
+				slog.Warn("asc release history lost a published build", "app", bundle)
+				return
+			}
+		}
+		if h.state != complete || len(set) != len(h.builds) {
+			slog.Info("asc release history loaded", "app", bundle, "builds", len(set))
+		}
+		h = releaseHistory{state: complete, checked: time.Now(), builds: set}
+	}
+	r.byBundle[bundle] = h
+}
 
-		for key, bundle := range apps {
-			if bundle != a.BundleID {
-				continue
-			}
-			n, err := st.ReclassifyUnreleased(key, builds)
-			if err != nil {
-				slog.Error("reclassify unreleased builds failed", "app", key, "error", err)
-			} else if n > 0 {
-				slog.Info("reclassified unreleased builds as sandbox", "app", key, "events", n)
-			}
+// Loop refreshes configured apps at startup and every 15 minutes.
+func (r *Releases) Loop(c *Client, apps map[string]string) {
+	ticker := time.NewTicker(releasesEvery)
+	defer ticker.Stop()
+	for {
+		r.refresh(c, apps)
+		<-ticker.C
+	}
+}
+
+func (r *Releases) refresh(c *Client, apps map[string]string) {
+	list, err := c.Apps()
+	if err != nil {
+		slog.Error("asc releases refresh failed", "error", err)
+		for _, bundle := range apps {
+			r.update(bundle, nil, err)
+		}
+		return
+	}
+	ids := make(map[string]string)
+	for _, a := range list {
+		ids[a.BundleID] = a.ID
+	}
+	for _, bundle := range apps {
+		id := ids[bundle]
+		if id == "" {
+			r.update(bundle, nil, errIncompleteReleases)
+			continue
+		}
+		time.Sleep(requestGap)
+		builds, err := c.ReleasedBuilds(id)
+		r.update(bundle, builds, err)
+		if err != nil {
+			slog.Error("asc releases refresh failed", "app", bundle, "error", err)
 		}
 	}
 }

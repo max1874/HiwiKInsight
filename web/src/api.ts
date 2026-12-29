@@ -1,4 +1,4 @@
-// API client: sign-in and read-only queries. Requests are same-origin, so the session cookie is sent automatically
+// Requests are same-origin, so the session cookie is sent automatically
 
 import { t } from './prefs'
 
@@ -20,6 +20,8 @@ export interface MetricResult {
 export interface AppMeta {
   key: string
   name: string
+  dashboard_name?: string
+  icon_url?: string
   bundle: string
   /** Palette slot: purple, teal, orange, pink, blue, violet, green, gold */
   color: string
@@ -32,6 +34,7 @@ export interface AppMeta {
 }
 export interface Meta {
   apps: AppMeta[]
+  icons_pending?: boolean
   today: string
   /** IANA time zone used for days and local times, e.g. America/Los_Angeles */
   timezone: string
@@ -40,6 +43,15 @@ export interface Meta {
   /** 1 base currency = N units of each code */
   fx?: Record<string, number>
 }
+
+export interface AppOrder {
+  account: string
+  pinned_apps: string[]
+  customized: boolean
+}
+
+export type AppOrderUpdate = { pinned_apps: string[] } | { reset: true }
+export type AppOrderEdit = { account: string; update: AppOrderUpdate; importing?: boolean }
 
 /** Error from the API, with the HTTP status and the parsed JSON body */
 export class ApiError extends Error {
@@ -69,6 +81,12 @@ export const api = {
   logout: () => request<void>('/v1/auth/logout', post()),
   me: () => request<{ username: string; auth: boolean }>('/v1/auth/me'),
   meta: () => request<Meta>('/v1/query/meta'),
+  appOrder: (signal: AbortSignal) => request<AppOrder>('/v1/admin/app-order', { signal, cache: 'no-store' }),
+  saveAppOrder: ({ account, update }: AppOrderEdit) => request<AppOrder>('/v1/admin/app-order', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'X-App-Order-Account': account },
+    body: JSON.stringify(update),
+  }),
   metric: (name: string, params: Record<string, string | number | undefined>) => {
     const q = new URLSearchParams()
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') q.set(k, String(v))

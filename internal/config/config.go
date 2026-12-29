@@ -26,7 +26,7 @@ type Config struct {
 	// PublicURL is how users and the SDK reach this server. Informational: printed by
 	// check-config and at startup, so you can verify the URL to give to the SDK and App Store Connect.
 	PublicURL string `yaml:"public_url"`
-	// DataDir holds the SQLite database and the session secret. Defaults to
+	// DataDir holds the SQLite database, session secret and dashboard preferences. Defaults to
 	// $HIWIKINSIGHT_DATA_DIR (/data in the container image), then ./data.
 	// Relative paths in this file (data_dir, catalogs, key_path) are resolved against
 	// the directory of the config file, not the working directory.
@@ -49,6 +49,7 @@ type Config struct {
 	Query     Query     `yaml:"query"`
 	Ingest    Ingest    `yaml:"ingest"`
 	Mail      Mail      `yaml:"mail"`
+	Feishu    Feishu    `yaml:"feishu"`
 	Reports   Reports   `yaml:"reports"`
 	Alerts    Alerts    `yaml:"alerts"`
 	ASC       ASC       `yaml:"app_store_connect"`
@@ -65,6 +66,8 @@ type App struct {
 	BundleID string `yaml:"bundle_id"`
 	// Name is the display name; defaults to Key.
 	Name string `yaml:"name"`
+	// DashboardName optionally overrides Name in the dashboard for all interface languages.
+	DashboardName string `yaml:"dashboard_name"`
 	// Color is a dashboard palette slot: purple, teal, orange, pink, blue, violet, green, gold.
 	// Apps without a color take the remaining slots in config order.
 	Color string `yaml:"color"`
@@ -79,6 +82,8 @@ type App struct {
 type Dashboard struct {
 	// Enabled serves the web dashboard under /dashboard.
 	Enabled *bool `yaml:"enabled"`
+	// PinnedApps lists app keys in the default dashboard order before account overrides.
+	PinnedApps []string `yaml:"pinned_apps"`
 	// Users who can sign in. Create a hash with `hiwikinsight hash-password`.
 	Users []User `yaml:"users"`
 	// SessionTTL is how long a sign-in lasts, e.g. "720h".
@@ -114,6 +119,19 @@ type Mail struct {
 
 // Enabled reports whether mail can be sent; otherwise mail is only logged.
 func (m Mail) Enabled() bool { return m.SMTPHost != "" && len(m.To) > 0 }
+
+// Feishu holds the app bot that messages one person about charges and refunds.
+type Feishu struct {
+	// BaseURL is https://open.feishu.cn (default) or https://open.larksuite.com for Lark.
+	BaseURL   string `yaml:"base_url"`
+	AppID     string `yaml:"app_id"`
+	AppSecret string `yaml:"app_secret"`
+	// OpenID is the recipient's open_id under this app.
+	OpenID string `yaml:"open_id"`
+}
+
+// Enabled reports whether all credentials are present.
+func (f Feishu) Enabled() bool { return f.AppID != "" && f.AppSecret != "" && f.OpenID != "" }
 
 type Reports struct {
 	Daily  *bool `yaml:"daily"`
@@ -334,6 +352,10 @@ func (c *Config) applyDefaults() {
 	if c.Mail.From == "" {
 		c.Mail.From = c.Mail.Username
 	}
+	c.Feishu.BaseURL = strings.TrimSuffix(c.Feishu.BaseURL, "/")
+	if c.Feishu.BaseURL == "" {
+		c.Feishu.BaseURL = "https://open.feishu.cn"
+	}
 	if c.Reports.Daily == nil {
 		c.Reports.Daily = boolPtr(true)
 	}
@@ -394,6 +416,12 @@ func (c *Config) validate() error {
 	if *c.Reports.Hour < 0 || *c.Reports.Hour > 23 {
 		errs = append(errs, "reports.hour must be 0–23")
 	}
+	if f := c.Feishu; !f.Enabled() && f.AppID+f.AppSecret+f.OpenID != "" {
+		errs = append(errs, "feishu: app_id, app_secret and open_id must be set together")
+	}
+	if !strings.HasPrefix(c.Feishu.BaseURL, "https://") {
+		errs = append(errs, "feishu.base_url must start with https://")
+	}
 	keys, bundles := map[string]bool{}, map[string]bool{}
 	for i, a := range c.Apps {
 		switch {
@@ -412,6 +440,15 @@ func (c *Config) validate() error {
 		if !colorOK[a.Color] {
 			errs = append(errs, fmt.Sprintf("apps[%d] (%s): unknown color %q", i, a.Key, a.Color))
 		}
+	}
+	pinned := make(map[string]bool)
+	for i, key := range c.Dashboard.PinnedApps {
+		if !keys[key] {
+			errs = append(errs, fmt.Sprintf("dashboard.pinned_apps[%d]: unknown app key %q", i, key))
+		} else if pinned[key] {
+			errs = append(errs, fmt.Sprintf("dashboard.pinned_apps[%d]: duplicate app key %q", i, key))
+		}
+		pinned[key] = true
 	}
 	for i, u := range c.Dashboard.Users {
 		if u.Username == "" || !strings.HasPrefix(u.PasswordHash, "$2") {

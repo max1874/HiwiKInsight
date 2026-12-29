@@ -45,7 +45,7 @@ Tokens are configured on the server under `query.tokens`. On HTTP 401 the CLI sa
 | Flag | Meaning |
 |---|---|
 | `--app KEY` | App key; omitted means the server's default (first configured) app |
-| `--env ENV` | `production` (default), `sandbox` or `xcode` |
+| `--env ENV` | `production` (default), `sandbox`, `xcode` or `unknown` |
 | `--from YYYY-MM-DD` | First day (default: 30 days ending at `--to`) |
 | `--to YYYY-MM-DD` | Last day (default: today) |
 | `--<name> VALUE` | Any other flag is passed to the metric as a parameter, e.g. `--cohort week`, `--event entry.created --group_by type`, `--tier heavy --limit 100` |

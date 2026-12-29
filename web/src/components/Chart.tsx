@@ -105,13 +105,17 @@ export interface Series {
   color?: string
   stack?: string
   area?: boolean
+  /** Mark the latest point in a live line, including a single reading at midnight. */
+  markEnd?: boolean
+  markPoints?: boolean
+  dashed?: boolean
   /** 1 = right axis */
   yAxisIndex?: 0 | 1
   format?: (v: number) => string
 }
 
 export function TrendChart({
-  x, series, height = 280, format = (v) => String(v), rightFormat, xIsDay = true, legend, showTotal, xFormat, axisFormat,
+  x, series, height = 280, format = (v) => String(v), rightFormat, xIsDay = true, legend, showTotal, xFormat, axisFormat, minInterval,
 }: {
   x: string[]
   series: Series[]
@@ -126,9 +130,11 @@ export function TrendChart({
   xFormat?: { axis: (v: string) => string; tooltip: (v: string) => string }
   /** Y-axis tick format (defaults to format; money axes can drop decimals) */
   axisFormat?: (v: number) => string
+  minInterval?: number
 }) {
   const p = usePalette()
   const showLegend = legend ?? series.length > 1
+  const markEnd = series.some((s) => s.markEnd)
   const hasRight = series.some((s) => s.yAxisIndex === 1)
   const aligned = hasRight ? alignedAxes(series) : null
   // After alignment a negative half may exist only to match the other axis; hide negative ticks on a side with no negative values
@@ -162,10 +168,11 @@ export function TrendChart({
       data: x,
       ...axisBase(p),
       splitLine: { show: false },
-      axisLabel: { ...axisBase(p).axisLabel, formatter: xFormat ? xFormat.axis : xIsDay ? fmtAxisDay : undefined, hideOverlap: true },
+      axisLabel: { ...axisBase(p).axisLabel, formatter: xFormat ? xFormat.axis : xIsDay ? fmtAxisDay : undefined, hideOverlap: true,
+        ...(markEnd && { showMaxLabel: true }) },
     },
     yAxis: [
-      { type: 'value', ...axisBase(p), splitNumber: 4, ...(aligned && { min: aligned[0].min, max: aligned[0].max, interval: aligned[0].interval }),
+      { type: 'value', ...axisBase(p), splitNumber: 4, minInterval, ...(aligned && { min: aligned[0].min, max: aligned[0].max, interval: aligned[0].interval }),
         axisLabel: { ...axisBase(p).axisLabel, formatter: axisLabel(0, axisFormat ?? format) } },
       ...(aligned
         ? [{ type: 'value', ...axisBase(p), splitLine: { show: false }, min: aligned[1].min, max: aligned[1].max, interval: aligned[1].interval,
@@ -184,7 +191,11 @@ export function TrendChart({
       }
       return {
         name: s.name, type: 'line', data: s.data, yAxisIndex: s.yAxisIndex ?? 0, smooth: false,
-        showSymbol: false, symbolSize: 6, lineStyle: { width: 2, color }, itemStyle: { color },
+        showSymbol: !!(s.markEnd || s.markPoints),
+        symbolSize: s.markEnd
+          ? (_: unknown, point: { dataIndex: number }) => point.dataIndex === s.data.length - 1 ? 8 : (s.markPoints ? 6 : 0)
+          : 6,
+        lineStyle: { width: s.markEnd ? 2.5 : 2, color, type: s.dashed ? 'dashed' : 'solid' }, itemStyle: { color },
         z: 3,
         areaStyle: s.area
           ? { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: alpha(color, 0.16) }, { offset: 1, color: alpha(color, 0) }]) }
@@ -200,14 +211,18 @@ export function TrendChart({
 export function Sparkline({ data, color }: { data: number[]; color?: string }) {
   const p = usePalette()
   const c = color ? resolveVar(p, color) : p.primary
+  const flat = data.length > 0 && data.every((v) => v === data[0])
+  const yAxis = flat
+    ? { type: 'value', show: false, min: data[0] > 0 ? 0 : data[0], max: data[0] > 0 ? data[0] * 2 : data[0] + 1 }
+    : { type: 'value', show: false, min: (v: { min: number }) => v.min }
   const option: EChartsCoreOption = {
     animation: false,
     grid: { left: 0, right: 0, top: 2, bottom: 2 },
     xAxis: { type: 'category', show: false, data: data.map((_, i) => i), boundaryGap: false },
-    yAxis: { type: 'value', show: false, min: (v: { min: number }) => v.min },
+    yAxis,
     series: [{
       type: 'line', data, smooth: 0.3, showSymbol: false, lineStyle: { width: 1.5, color: c },
-      areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: alpha(c, 0.18) }, { offset: 1, color: alpha(c, 0) }]) },
+      areaStyle: { origin: 'start', color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: alpha(c, 0.18) }, { offset: 1, color: alpha(c, 0) }]) },
     }],
   }
   return <EChart option={option} height={32} />

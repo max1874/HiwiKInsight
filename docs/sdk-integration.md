@@ -192,16 +192,15 @@ A fixed account token lets anyone with database access link the installs of one 
 
 ## 10. Environments
 
-Each batch carries `env`: `production` (App Store), `sandbox` (TestFlight) or `xcode` (development builds). The SDK takes it from `AppTransaction.environment` and holds sending in Release builds until it is known, so TestFlight data does not leak into production. The server adds two safety nets:
+The SDK reports `production` (App Store), `sandbox` (test traffic), `xcode` (development), or `unknown` (insufficient evidence). The dashboard defaults to production. Query unresolved activity with `insight metric active_users --env unknown`. A StoreKit error alone does not identify a distribution channel.
 
-- When App Store Connect is configured, it keeps a list of released builds (refreshed every 15 minutes). Events marked `production` from a version/build that was never released on the App Store are stored as `sandbox`, and earlier mislabeled data is reclassified.
-- At startup, production events of installs that have also sent `sandbox` or `xcode` data (a development device) are moved to `sandbox`.
+With App Store Connect configured, the server checks incoming production uploads against iOS versions at startup and every 15 minutes. A complete list containing only recognized pre-release versions means that the app has yet to ship. Legacy production uploads go to sandbox in that case. For published apps, a negative match requires a version and build. The server suspends negative matches when the cache is cold or expired, a request fails, or records, pages or released build links are missing. A verified AppTransaction hint can precede a release-list refresh. This analytics hint never authorizes a purchase.
 
-Metrics and the dashboard default to `production`; pass `env=sandbox` or `env=xcode` to see test data. Values other than the three are stored as `unknown`.
+A legacy upload can continue a test session with the same version, build and session ID. A previous test install alone cannot determine the channel of a later session. Startup and refresh leave historical rows alone. Historical corrections need separate evidence about the event time because a tested build can subsequently ship unchanged.
 
 ## 11. Truly new users
 
-A "truly new user" is an install whose first-seen day equals its App Store first-download day. The SDK sends the original download time from `AppTransaction` (`original_download_ts`). People who installed the app before you added the SDK therefore count as existing users, not acquisition. If `AppTransaction` is unavailable but your app knows the device used it before (for example, existing local data), set `config.hasPriorUsage = true`; the server then treats that install as not new.
+The reporting day of `first_seen` must equal the day of `acquired_at`. A verified original download date can move acquisition earlier. Without that date, acquisition defaults to first seen unless `config.hasPriorUsage` indicates earlier use. A later `app.acquired` can correct the date. Each app and installation has one acquisition record. Its production timeline starts with its first production batch, even when the same installation previously sent test events.
 
 ## 12. Opt-out and debugging
 

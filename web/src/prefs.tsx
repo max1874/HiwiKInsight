@@ -1,6 +1,8 @@
-// UI language and display currency, stored in localStorage. Switching remounts the whole tree,
+// Switching the UI language or display currency remounts the whole tree,
 // so t() and the formatters can read the module-level current values without subscribing
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
+import type { AppOrder, AppOrderEdit } from './api'
 
 export type Lang = 'zh' | 'en'
 /** Display currency: an ISO code; amounts are in the base currency and converted at the rates from meta */
@@ -31,6 +33,28 @@ function initialLang(): Lang {
 function initialCurrency(): Currency {
   const saved = read('hi-currency')
   return saved && /^[A-Z]{3}$/.test(saved) ? saved : ''
+}
+
+export function legacyPins(): string[] {
+  try {
+    const value: unknown = JSON.parse(read('hi-pinned-apps') ?? '[]')
+    return Array.isArray(value) ? [...new Set(value.filter((v): v is string => typeof v === 'string' && v.length > 0))] : []
+  } catch {
+    return []
+  }
+}
+
+export function clearLegacyPins() {
+  try {
+    localStorage.removeItem('hi-pinned-apps')
+  } catch {
+    /* Storage may be read-only. The account order remains authoritative. */
+  }
+}
+
+export function pinRank(pins: string[], bundle: string) {
+  const index = pins.indexOf(bundle)
+  return index < 0 ? pins.length : index
 }
 
 let lang: Lang = initialLang()
@@ -86,12 +110,40 @@ interface Prefs {
   currency: Currency
   setLang: (l: Lang) => void
   setCurrency: (c: Currency) => void
+  absoluteChange: boolean
+  setAbsoluteChange: (absolute: boolean) => void
 }
 
 const PrefsContext = createContext<Prefs | null>(null)
 
+interface AccountOrder {
+  order: UseQueryResult<AppOrder>
+  save: UseMutationResult<AppOrder, Error, AppOrderEdit>
+}
+
+const AppOrderContext = createContext<AccountOrder | null>(null)
+
+// Language and currency changes remount only the views. A pending account save must survive them.
+export function AppOrderProvider({ order, save, children }: AccountOrder & { children: ReactNode }) {
+  const prefs = useContext(PrefsContext)
+  if (!prefs) throw new Error('PrefsProvider missing')
+  return (
+    <AppOrderContext.Provider value={{ order, save }}>
+      <div key={`${prefs.lang}-${prefs.currency}`} className="contents">{children}</div>
+    </AppOrderContext.Provider>
+  )
+}
+
+export function useAppOrder() {
+  const value = useContext(AppOrderContext)
+  if (!value) throw new Error('AppOrderContext missing')
+  return value
+}
+
 export function PrefsProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState({ lang, currency })
+  const [state, setState] = useState(() => ({
+    lang, currency, absoluteChange: read('hi-today-change') === 'absolute',
+  }))
   document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN'
   const value = useMemo<Prefs>(
     () => ({
@@ -106,18 +158,19 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
         write('hi-currency', c)
         setState((s) => ({ ...s, currency: c }))
       },
+      setAbsoluteChange: (absoluteChange) => {
+        write('hi-today-change', absoluteChange ? 'absolute' : 'percent')
+        setState((s) => ({ ...s, absoluteChange }))
+      },
     }),
     [state],
   )
-  return (
-    <PrefsContext.Provider value={value}>
-      <div key={`${state.lang}-${state.currency}`} className="contents">{children}</div>
-    </PrefsContext.Provider>
-  )
+  return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>
 }
 
-export function usePrefs(): Prefs {
+export function usePrefs() {
   const p = useContext(PrefsContext)
+  const { order } = useAppOrder()
   if (!p) throw new Error('PrefsProvider missing')
-  return p
+  return { ...p, pinnedApps: order.data?.pinned_apps ?? [] }
 }

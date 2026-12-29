@@ -114,12 +114,12 @@ var mcpTools = []mcpTool{
 		Description: "Run a predefined metric with a fixed, documented definition and return JSON " +
 			"{metric, definition, app, env, from, to, tables:[{name, columns, rows}]}. " +
 			"Metrics include active_users, activity_days, retention, returning, module_usage, funnel, revenue, " +
-			"distribution, overview, sessions_daily, users, event_trend, errors, portfolio, today, store_funnel; " +
+			"distribution, overview, sessions_daily, users, event_trend, errors, portfolio, today, global_activity, global_week, store_funnel; " +
 			"see describe for the full list and each metric's extra parameters.",
 		InputSchema: objectSchema(map[string]any{
 			"name": strProp("Metric name, e.g. retention or active_users."),
 			"app":  strProp("App key from list_apps. Omit to use the server's default app."),
-			"env":  strProp("Environment, e.g. production (default), sandbox, xcode."),
+			"env":  strProp("Environment: production (default), sandbox, xcode or unknown."),
 			"from": strProp("Start date YYYY-MM-DD in the reporting time zone (inclusive)."),
 			"to":   strProp("End date YYYY-MM-DD in the reporting time zone (inclusive)."),
 			"args": map[string]any{

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,6 +42,9 @@ type Handler struct {
 	// Rates returns exchange rates for the dashboard's display currencies
 	// (1 base currency = N units); nil shows the base currency only.
 	Rates func() map[string]float64
+	// IconPath resolves configured bundle IDs to cached PNG files.
+	IconPath   func(string) string
+	IconsReady <-chan struct{}
 }
 
 func New(db *sql.DB, cfg *config.Config, cat *catalog.Set) *Handler {
@@ -54,6 +58,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/query/metric/{name}", h.auth(h.metric))
 	mux.HandleFunc("GET /v1/query/user/{id}", h.auth(h.user))
 	mux.HandleFunc("GET /v1/query/meta", h.auth(h.meta))
+	mux.HandleFunc("GET /v1/query/app-icon/{key}", h.auth(h.appIcon))
 }
 
 func (h *Handler) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -161,8 +166,6 @@ func RunSQL(ctx context.Context, db *sql.DB, q string) (*SQLResult, error) {
 
 // ---------- metrics ----------
 
-var dayRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-
 // defaultApp is the first configured app.
 func (h *Handler) defaultApp() string {
 	if len(h.cfg.Apps) > 0 {
@@ -193,13 +196,16 @@ func (h *Handler) params(r *http.Request) (metrics.Params, error) {
 	if p.To == "" {
 		p.To = today
 	}
-	if p.From == "" {
-		p.From = mustDay(p.To).AddDate(0, 0, -29).Format("2006-01-02")
+	to, toErr := tz.ParseDay(p.To)
+	if p.From == "" && toErr == nil {
+		p.From = to.AddDate(0, 0, -29).Format(time.DateOnly)
 	}
-	if !dayRE.MatchString(p.From) || !dayRE.MatchString(p.To) || p.From > p.To {
+	from, fromErr := tz.ParseDay(p.From)
+	if fromErr != nil || toErr != nil || p.From > p.To {
 		return p, errors.New("from/to must be YYYY-MM-DD and from <= to")
 	}
-	if mustDay(p.To).Sub(mustDay(p.From)) > maxDays*24*time.Hour {
+	// Count calendar days so a fall-back transition does not shorten the allowed range.
+	if to.After(from.AddDate(0, 0, maxDays)) {
 		return p, fmt.Errorf("range too large (max %d days)", maxDays)
 	}
 	p.Limit, _ = strconv.Atoi(q.Get("limit"))
@@ -214,11 +220,6 @@ func (h *Handler) params(r *http.Request) (metrics.Params, error) {
 	return p, nil
 }
 
-func mustDay(s string) time.Time {
-	t, _ := tz.ParseDay(s)
-	return t
-}
-
 func (h *Handler) metric(w http.ResponseWriter, r *http.Request) {
 	p, err := h.params(r)
 	if err != nil {
@@ -228,6 +229,10 @@ func (h *Handler) metric(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), sqlTimeout)
 	defer cancel()
 	res, err := metrics.Run(ctx, h.db, r.PathValue("name"), p)
+	if errors.Is(err, metrics.ErrIncompleteComparison) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error(), "code": "incomplete_comparison"})
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -260,12 +265,37 @@ func (h *Handler) user(w http.ResponseWriter, r *http.Request) {
 type appMeta struct {
 	Key             string            `json:"key"`
 	Name            string            `json:"name"`
+	DashboardName   string            `json:"dashboard_name,omitempty"`
+	IconURL         string            `json:"icon_url,omitempty"`
 	Bundle          string            `json:"bundle"`
 	Color           string            `json:"color"`
 	Products        map[string]string `json:"products"`
 	PaywallContexts map[string]string `json:"paywall_contexts"`
 	Modules         [][2]string       `json:"modules"`
 	Events          map[string]string `json:"events"`
+}
+
+func (h *Handler) appIcon(w http.ResponseWriter, r *http.Request) {
+	app, ok := h.cfg.AppByKey(r.PathValue("key"))
+	if !ok || h.IconPath == nil {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(h.IconPath(app.BundleID))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, "icon.png", info.ModTime(), f)
 }
 
 // palette is the order in which apps without a configured color get one.
@@ -306,9 +336,23 @@ func AppColors(apps []config.App) map[string]string {
 // The dashboard also uses it to check whether it is signed in.
 func (h *Handler) meta(w http.ResponseWriter, r *http.Request) {
 	colors := AppColors(h.cfg.Apps)
+	pending := false
+	if h.IconsReady != nil {
+		select {
+		case <-h.IconsReady:
+		default:
+			pending = true
+		}
+	}
 	apps := []appMeta{}
 	for _, a := range h.cfg.Apps {
-		apps = append(apps, appMeta{Key: a.Key, Name: a.Name, Bundle: a.BundleID, Color: colors[a.Key],
+		var iconURL string
+		if h.IconPath != nil {
+			if info, err := os.Stat(h.IconPath(a.BundleID)); err == nil && info.Mode().IsRegular() {
+				iconURL = fmt.Sprintf("/v1/query/app-icon/%s?v=%d", a.Key, info.ModTime().UnixNano())
+			}
+		}
+		apps = append(apps, appMeta{Key: a.Key, Name: a.Name, DashboardName: a.DashboardName, IconURL: iconURL, Bundle: a.BundleID, Color: colors[a.Key],
 			Products: orEmpty(a.Products), PaywallContexts: orEmpty(a.PaywallContexts),
 			Modules: h.catalog.Modules(a.Key), Events: h.catalog.EventDescs(a.Key)})
 	}
@@ -317,7 +361,7 @@ func (h *Handler) meta(w http.ResponseWriter, r *http.Request) {
 		rates = h.Rates()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"apps": apps, "today": tz.Today(), "timezone": h.cfg.Timezone,
+		"apps": apps, "icons_pending": pending, "today": tz.Today(), "timezone": h.cfg.Timezone,
 		"currency": h.cfg.Currency, "fx": rates,
 	})
 }
@@ -411,8 +455,8 @@ Self-hosted anonymous app analytics plus App Store transactions, stored in SQLit
 
 - **Time zone**: %[1]s. Every day column in tables and views is a calendar date (YYYY-MM-DD) in this zone. ts / *_at columns are millisecond Unix timestamps; convert them with local_date(ts) or local_datetime(ts), and use local_today() for today
 - **Users**: anonymous install_id (one install on one device; reinstalling creates a new id). No personal data or IP addresses are stored
-- **Environment env**: production (App Store users; the default and usually the only one to look at) / sandbox (TestFlight) / xcode (development builds)
-- **Truly new user**: an install whose first-seen day equals its first App Store download day (acquired_at comes from AppTransaction). People who installed the app before it shipped the SDK are first seen later than their download day and are not new users
+- **Environment env**: production (App Store, default) / sandbox (test traffic including unreleased builds) / xcode (development builds) / unknown (insufficient channel evidence)
+- **Truly new user**: first_seen and acquired_at fall on the same reporting day. Without a download date or prior_usage, acquired_at defaults to first_seen. A later verified app.acquired can correct it. Production uses the first production activity for a mixed install
 - **Active**: had any event that day
 - **Session**: returning after more than 5 minutes in the background starts a new session; session.ended is sent on the next launch
 - **Parameters**: events.params is a JSON string; read values with json_extract(params, '$.key'). Count-like parameters are bucketed strings (0 / 1 / 2-5 / 6-20 / 21-100 / 100+)
@@ -425,7 +469,7 @@ Self-hosted anonymous app analytics plus App Store transactions, stored in SQLit
 - **installs** (one row per install): app, install_id, env, first_seen, acquired_at, first_version, last_seen, last_version, device, os_version, region, storefront, language (the last columns hold the latest values)
 - **daily_active** (user × day): app, env, day, install_id, sessions (session.started that day), duration_s (foreground seconds of sessions that ended that day), events
 - **purchase_attempts** (purchases started in the app): id, token (= StoreKit appAccountToken; random per purchase, or the app's own account ID repeated across purchases), app, env, install_id, context (paywall entry point), product, ts, app_version, device, os_version
-- **appstore_events** (App Store Server Notifications, real transactions): notification_uuid, bundle_id, environment (Production / Sandbox, mind the case), notification_type, subtype, product_id, transaction_id, storefront, currency, price_milli, revenue_sign (+1 income / -1 refund / 0 other; +1 with price_milli = 0 is a free-trial start, not a sale), amount (base currency), signed_at, received_at, app_account_token, app, original_transaction_id, transaction_reason (PURCHASE / RENEWAL), purchase_at, original_purchase_at. Join to the attempt through v_attribution, not on the token
+- **appstore_events** (App Store Server Notifications, real transactions): notification_uuid, bundle_id, environment (Production / Sandbox, mind the case), notification_type, subtype, product_id, transaction_id, storefront, currency, price_milli, revenue_sign (+1 income / -1 refund / 0 other; +1 with price_milli = 0 is free, not a sale; it is a free-trial start only when notification_type = 'SUBSCRIBED' and offer_type != 3), amount (base currency), signed_at, received_at, app_account_token, app, original_transaction_id, transaction_reason (PURCHASE / RENEWAL), purchase_at, original_purchase_at, offer_type (Apple's offerType: 1 introductory, 2 promotional, 3 offer code, 4 win-back, 0 none, also on rows stored before offers were recorded), offer_identifier. Join to the attempt through v_attribution, not on the token
 - **asc_sales** (App Store Connect sales reports, if configured): frequency (DAILY / MONTHLY), period, month, bundle_id, sku, product_type, category (download / redownload / update / iap / subscription / other), units (negative for refunds), proceeds (base currency, after Apple's commission and tax), country, subscription (New / Renewal)
 - **asc_store_engagement** / **asc_store_downloads** (App Store Connect analytics reports, if configured): impressions, product page views and downloads by date, bundle_id, source, territory
 - **device_models**: identifier → name (marketing name of the device model)

@@ -9,7 +9,11 @@ import { getLang, t } from './prefs'
 const MetaContext = createContext<Meta | null>(null)
 
 export function MetaProvider({ meta, children }: { meta: Meta; children: ReactNode }) {
-  return <MetaContext.Provider value={meta}>{children}</MetaContext.Provider>
+  const displayMeta = useMemo(() => ({
+    ...meta,
+    apps: meta.apps.map((app) => app.dashboard_name ? { ...app, name: app.dashboard_name } : app),
+  }), [meta])
+  return <MetaContext.Provider value={displayMeta}>{children}</MetaContext.Provider>
 }
 
 export function useMeta(): Meta {
@@ -71,7 +75,7 @@ export interface Filters {
 
 const keepKeys = ['app', 'env', 'range', 'from', 'to']
 
-export function useFilters(): Filters {
+export function useFilters(defaultRange = '28'): Filters {
   const meta = useMeta()
   const [sp, setSp] = useSearchParams()
   const app = meta.apps.some((a) => a.key === sp.get('app')) ? sp.get('app')! : meta.apps[0]?.key ?? ''
@@ -80,7 +84,7 @@ export function useFilters(): Filters {
   const customFrom = sp.get('from')
   const customTo = sp.get('to')
   const isCustom = !!(customFrom && customTo && /^\d{4}-\d{2}-\d{2}$/.test(customFrom) && /^\d{4}-\d{2}-\d{2}$/.test(customTo))
-  const range = isCustom ? 'custom' : ['7', '28', '90'].includes(sp.get('range') ?? '') ? sp.get('range')! : '28'
+  const range = isCustom ? 'custom' : rangeOptions().some((r) => r.value === sp.get('range')) ? sp.get('range')! : defaultRange
   const to = isCustom ? customTo! : meta.today
   const from = isCustom ? customFrom! : addDays(meta.today, -(Number(range) - 1))
   const appMeta = meta.apps.find((a) => a.key === app) ?? meta.apps[0]

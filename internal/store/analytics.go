@@ -17,12 +17,13 @@ func Day(ms int64) string { return tz.Day(ms) }
 
 // Batch is one normalized upload (ingest has already validated, truncated and clock-corrected it).
 type Batch struct {
-	App        string
-	InstallID  string
-	Env        string
-	Context    map[string]string
-	ReceivedAt int64
-	Events     []AnalyticsEvent
+	App                 string
+	InstallID           string
+	Env                 string
+	ProductionConfirmed bool // verified SDK hint or an exact ASC release match
+	Context             map[string]string
+	ReceivedAt          int64
+	Events              []AnalyticsEvent
 }
 
 type AnalyticsEvent struct {
@@ -65,26 +66,32 @@ func (s *Store) WriteBatches(batches []*Batch) (int, error) {
 
 	written := 0
 	for _, b := range batches {
-		// An install that has sent sandbox / xcode data can only be a development device: when a TestFlight build
-		// fails to get AppTransaction, the SDK (before 0.1.3) falls back to production, so record it as sandbox
-		// here (for historical data see ReclassifyMixedInstalls)
-		if b.Env == "production" {
-			var dev bool
-			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM events
-				WHERE app = ? AND install_id = ? AND env IN ('sandbox', 'xcode'))`, b.App, b.InstallID).Scan(&dev); err != nil {
-				return 0, err
-			}
-			if dev {
-				b.Env = "sandbox"
-			}
+		env, err := batchEnvironment(tx, b)
+		if err != nil {
+			return 0, err
 		}
 		c := b.Context
 		minTS, maxTS := int64(0), int64(0)
 		var originalDownload int64
 		var priorUsage bool
 		for _, e := range b.Events {
+			eventEnv := env
+			if env == "production" && e.Name == "session.ended" && e.Session != "" {
+				// Legacy clients stamp a delayed end with the next launch's
+				// channel. Only an unambiguous start can identify the old one.
+				var start string
+				if err := tx.QueryRow(`
+					SELECT CASE WHEN COUNT(DISTINCT env) = 1 THEN MIN(env) ELSE '' END
+					FROM events WHERE app = ? AND install_id = ? AND session_id = ? AND name = 'session.started'`,
+					b.App, b.InstallID, e.Session).Scan(&start); err != nil {
+					return 0, err
+				}
+				if start == "sandbox" || start == "xcode" {
+					eventEnv = start
+				}
+			}
 			params, _ := json.Marshal(e.Params)
-			res, err := insEvent.Exec(e.ID, b.App, b.Env, b.InstallID, nullIfEmpty(e.Session), e.Name, e.TS, Day(e.TS), b.ReceivedAt,
+			res, err := insEvent.Exec(e.ID, b.App, eventEnv, b.InstallID, nullIfEmpty(e.Session), e.Name, e.TS, Day(e.TS), b.ReceivedAt,
 				c["app_version"], c["build"], c["os"], c["os_version"], c["device"], c["locale"], c["language"],
 				c["region"], c["storefront"], c["appearance"], c["text_size"], string(params))
 			if err != nil {
@@ -94,11 +101,14 @@ func (s *Store) WriteBatches(batches []*Batch) (int, error) {
 				continue // duplicate event caused by a retry
 			}
 			written++
-			if minTS == 0 || e.TS < minTS {
-				minTS = e.TS
-			}
-			if e.TS > maxTS {
-				maxTS = e.TS
+			if eventEnv == env {
+				if minTS == 0 || e.TS < minTS {
+					minTS = e.TS
+				}
+				maxTS = max(maxTS, e.TS)
+			} else if _, err := tx.Exec(`UPDATE installs SET last_seen = MAX(last_seen, ?)
+				WHERE app = ? AND install_id = ? AND env = ?`, e.TS, b.App, b.InstallID, eventEnv); err != nil {
+				return 0, err
 			}
 
 			sessions, duration := 0, 0
@@ -120,13 +130,13 @@ func (s *Store) WriteBatches(batches []*Batch) (int, error) {
 						INSERT OR IGNORE INTO purchase_attempts
 						(token, app, env, install_id, context, product, ts, app_version, device, os_version)
 						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-						token, b.App, b.Env, b.InstallID, e.Params["context"], e.Params["product"], e.TS,
+						token, b.App, env, b.InstallID, e.Params["context"], e.Params["product"], e.TS,
 						c["app_version"], c["device"], c["os_version"]); err != nil {
 						return 0, err
 					}
 				}
 			}
-			if _, err := upDaily.Exec(b.App, b.Env, Day(e.TS), b.InstallID, sessions, duration); err != nil {
+			if _, err := upDaily.Exec(b.App, eventEnv, Day(e.TS), b.InstallID, sessions, duration); err != nil {
 				return 0, err
 			}
 		}
@@ -134,26 +144,34 @@ func (s *Store) WriteBatches(batches []*Batch) (int, error) {
 			continue
 		}
 
-		// installs: keep the earliest first seen, take the latest value of every other attribute
-		if _, err := tx.Exec(`
+		// One install has one acquisition record. Its first production batch
+		// starts the production timeline. Test or unresolved uploads cannot
+		// take that record away or backdate it to a pre-release day.
+		res, err := tx.Exec(`
 			INSERT INTO installs (app, install_id, env, first_seen, acquired_at, first_version, last_seen, last_version,
 				device, os_version, region, storefront, language)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (app, install_id) DO UPDATE SET
 				env = excluded.env,
-				first_seen = MIN(first_seen, excluded.first_seen),
-				acquired_at = MIN(acquired_at, excluded.first_seen),
-				last_seen = MAX(last_seen, excluded.last_seen),
+				first_seen = CASE WHEN env != excluded.env THEN excluded.first_seen ELSE MIN(first_seen, excluded.first_seen) END,
+				acquired_at = CASE WHEN env != excluded.env THEN excluded.acquired_at ELSE MIN(acquired_at, excluded.first_seen) END,
+				first_version = CASE WHEN env != excluded.env OR excluded.first_seen < first_seen THEN excluded.first_version ELSE first_version END,
+				last_seen = CASE WHEN env != excluded.env THEN excluded.last_seen ELSE MAX(last_seen, excluded.last_seen) END,
 				last_version = COALESCE(excluded.last_version, last_version),
 				device = COALESCE(excluded.device, device),
 				os_version = COALESCE(excluded.os_version, os_version),
 				region = COALESCE(excluded.region, region),
 				storefront = COALESCE(excluded.storefront, storefront),
-				language = COALESCE(excluded.language, language)`,
-			b.App, b.InstallID, b.Env, minTS, minTS, nullIfEmpty(c["app_version"]), maxTS, nullIfEmpty(c["app_version"]),
+				language = COALESCE(excluded.language, language)
+			WHERE env = excluded.env OR (env != 'production' AND excluded.env != 'unknown')`,
+			b.App, b.InstallID, env, minTS, minTS, nullIfEmpty(c["app_version"]), maxTS, nullIfEmpty(c["app_version"]),
 			nullIfEmpty(c["device"]), nullIfEmpty(c["os_version"]), nullIfEmpty(c["region"]),
-			nullIfEmpty(c["storefront"]), nullIfEmpty(c["language"])); err != nil {
+			nullIfEmpty(c["storefront"]), nullIfEmpty(c["language"]))
+		if err != nil {
 			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue
 		}
 		// Existing users who installed the app before the SDK was added: correct the acquisition time with the App Store original download time
 		if originalDownload > 0 {
@@ -172,6 +190,34 @@ func (s *Store) WriteBatches(batches []*Batch) (int, error) {
 		}
 	}
 	return written, tx.Commit()
+}
+
+// Legacy uploads may continue a test session without channel evidence.
+// A later session on the same install and binary can be a public release.
+func batchEnvironment(tx *sql.Tx, b *Batch) (string, error) {
+	version, build := b.Context["app_version"], b.Context["build"]
+	if b.Env != "production" || b.ProductionConfirmed || len(b.Events) == 0 || version == "" || build == "" {
+		return b.Env, nil
+	}
+	session := b.Events[0].Session
+	if session == "" {
+		return b.Env, nil
+	}
+	for _, e := range b.Events[1:] {
+		if e.Session != session {
+			return b.Env, nil
+		}
+	}
+	var testSession bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM events WHERE app = ? AND install_id = ?
+		AND session_id = ? AND app_version = ? AND build = ? AND env IN ('sandbox', 'xcode'))`,
+		b.App, b.InstallID, session, version, build).Scan(&testSession); err != nil {
+		return "", err
+	}
+	if testSession {
+		return "sandbox", nil
+	}
+	return b.Env, nil
 }
 
 func nullIfEmpty(s string) any {

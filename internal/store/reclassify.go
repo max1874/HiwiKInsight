@@ -2,9 +2,9 @@ package store
 
 import "encoding/json"
 
-// ReclassifyUnreleased moves an app's production data whose build was never released on the App Store to
-// sandbox (TestFlight). released lists the released "version|build" pairs. Returns the number of reclassified
-// events. Does nothing when the list is empty.
+// ReclassifyUnreleased moves production events outside an explicit nonempty build list to sandbox.
+// Deprecated: a current release list alone cannot establish historical distribution dates.
+// Do not run this broad repair at startup or on refresh.
 func (s *Store) ReclassifyUnreleased(app string, released []string) (int64, error) {
 	if len(released) == 0 {
 		return 0, nil
@@ -14,10 +14,8 @@ func (s *Store) ReclassifyUnreleased(app string, released []string) (int64, erro
 		`(COALESCE(app_version, '') || '|' || COALESCE(build, '')) NOT IN (SELECT value FROM json_each(?))`, string(rel))
 }
 
-// ReclassifyMixedInstalls moves the production data of installs that have also sent sandbox / xcode data to sandbox.
-// Real App Store users never produce sandbox / xcode data; an install with both can only be a development device
-// whose TestFlight build failed to get AppTransaction and fell back to production (and that build was also
-// released, so ReclassifyUnreleased does not catch it).
+// ReclassifyMixedInstalls moves all production data for mixed installs to sandbox.
+// Deprecated: shared install IDs are insufficient evidence for automatic repair.
 func (s *Store) ReclassifyMixedInstalls(app string) (int64, error) {
 	// An uncorrelated subquery is evaluated once; a correlated one (x.app = events.app) is re-evaluated per row
 	// and stalls startup for over ten seconds

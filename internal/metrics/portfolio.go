@@ -2,8 +2,9 @@ package metrics
 
 // Business overview across all apps: revenue, downloads and scale of every app.
 // Revenue comes from App Store Connect sales reports (proceeds = after commission and taxes, converted to the
-// base currency at the exchange rate at fetch time); a month uses the monthly report when available, otherwise the
-// sum of daily reports. Reports arrive a day later, so the latest live sales are added from App Store notifications.
+// base currency at the exchange rate at fetch time); a month uses daily reports whenever every day of that month
+// has been synced with converted proceeds (or the month is still in progress), falling back to the monthly report
+// for older or incomplete months. Reports arrive a day later, so the latest live sales are added from App Store notifications.
 
 import (
 	"context"
@@ -22,13 +23,31 @@ func init() {
 	)
 }
 
-// Sales rows on a monthly basis: months with a monthly report use it, other months use daily reports.
+// Sales rows on a monthly basis: months whose daily reports cover every calendar day with no missing converted
+// proceeds use daily reports so daily and monthly views stay identical despite exchange-rate drift; older or
+// incomplete months fall back to the monthly report when available.
 const salesSrc = `
-	WITH monthly_done AS (SELECT period FROM asc_reports WHERE frequency = 'MONTHLY' AND status IN ('ok', 'empty')),
+	WITH daily_complete AS (
+		SELECT substr(period, 1, 7) AS month
+		FROM asc_reports
+		WHERE frequency = 'DAILY' AND status IN ('ok', 'empty')
+		GROUP BY 1
+		HAVING COUNT(*) >= CAST(strftime('%d', date(substr(period, 1, 7) || '-01', '+1 month', '-1 day')) AS INTEGER)
+		EXCEPT
+		SELECT month
+		FROM asc_sales
+		WHERE frequency = 'DAILY' AND proceeds IS NULL
+	),
+	monthly_only AS (
+		SELECT period AS month
+		FROM asc_reports
+		WHERE frequency = 'MONTHLY' AND status IN ('ok', 'empty')
+		  AND period NOT IN (SELECT month FROM daily_complete)
+	),
 	src AS (
-		SELECT * FROM asc_sales WHERE frequency = 'MONTHLY'
+		SELECT * FROM asc_sales WHERE frequency = 'MONTHLY' AND month IN (SELECT month FROM monthly_only)
 		UNION ALL
-		SELECT * FROM asc_sales WHERE frequency = 'DAILY' AND month NOT IN (SELECT period FROM monthly_done)
+		SELECT * FROM asc_sales WHERE frequency = 'DAILY' AND month NOT IN (SELECT month FROM monthly_only)
 	)`
 
 func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
@@ -77,7 +96,7 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		rng = "year"
 		rangeFrom, rangeTo, gran = parseDay(thisMonth+"-01").AddDate(0, -11, 0).Format("2006-01"), thisMonth, "month"
 	}
-	// year filters by month on the monthly basis (monthly report when available); the others filter daily reports by day.
+	// year filters by month on the monthly basis (complete daily reports first, monthly fallback); the others filter daily reports by day.
 	rangeSrc, rangeWhere, bucket := salesSrc+" SELECT * FROM src", "month BETWEEN ? AND ?", "month"
 	if rng != "year" {
 		rangeSrc, rangeWhere, bucket = "SELECT * FROM asc_sales WHERE frequency = 'DAILY'", "period BETWEEN ? AND ?", "period"
@@ -180,7 +199,7 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		SELECT country, ROUND(COALESCE(SUM(proceeds), 0), 2) AS proceeds,
 			COALESCE(SUM(CASE WHEN category = 'download' THEN units END), 0) AS downloads
 		FROM r WHERE `+rangeWhere+` GROUP BY country HAVING proceeds != 0 OR downloads > 0
-		ORDER BY proceeds DESC, downloads DESC LIMIT 12`, rangeFrom, rangeTo)
+		ORDER BY proceeds DESC, downloads DESC, country ASC`, rangeFrom, rangeTo)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +376,8 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 func portfolioFeed(ctx context.Context, db *sql.DB, since int64) (Table, error) {
 	return queryTable(ctx, db, "feed", `
 		SELECT local_datetime(signed_at) AS time_local, bundle_id, notification_type AS type, `+store.SubtypeSQL+` AS subtype,
-			product_id, revenue_sign, ROUND(amount, 2) AS amount, storefront, COALESCE(price_milli, 0) = 0 AS free
+			product_id, revenue_sign, ROUND(amount, 2) AS amount, storefront, COALESCE(price_milli, 0) = 0 AS free, `+store.FreeTrialSQL+` AS trial,
+			offer_type, offer_identifier
 		FROM appstore_events a WHERE environment = 'Production' AND notification_type != 'TEST' AND signed_at >= ?
 		ORDER BY signed_at DESC LIMIT 30`, since)
 }

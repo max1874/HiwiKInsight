@@ -9,45 +9,44 @@ import (
 	"sort"
 	"time"
 
+	"github.com/RedHiwiK/HiwiKInsight/internal/store"
 	"github.com/RedHiwiK/HiwiKInsight/internal/tz"
 )
 
 func init() {
 	defs = append(defs,
-		Def{"today", "Today so far across all apps (production, reporting time zone), each compared with yesterday up to the same time of day: per app and in total, active users (distinct install_ids with any event; the total sums apps), truly new users (first download day = first seen day), sessions (session.started), paywall viewers (distinct users with paywall.shown), error events, and real-time gross from App Store notifications (price in the base currency before commission, refunds subtracted) with sales (price > 0), free-trial starts and refunds; plus active users per hour today and over all of yesterday, and today's App Store notifications", today},
+		Def{"today", "Production activity across all apps in the reporting time zone. Totals compare today so far with yesterday up to the same time for active users (distinct install_ids with any event, summed across apps), truly new users (acquisition day matches first production activity), sessions (session.started), distinct paywall viewers (paywall.shown), error events, gross (App Store prices before commission less refunds, in the base currency), paid sales (price > 0), free-trial starts and refunds. Per-app comparisons cover active users, new users, sessions, gross and paid sales. Hourly counts include distinct users within each hour and since local midnight through that hour, for today up to now and all of yesterday. Also includes today's App Store notifications.", today},
 	)
 }
 
 // now is replaceable in tests.
 var now = time.Now
 
-type todayCounts struct {
+type activityCounts struct {
 	active, fresh, sessions, paywall, errors int
 	gross                                    float64
 	sales, trials, refunds                   int
+	daily                                    map[string]dayCounts
+	rawIncomplete                            bool
 }
 
-func today(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
-	t := now().In(tz.Location())
-	start := tz.StartOfDay(t)
-	yStart := tz.StartOfDay(start.Add(-time.Hour))
-	elapsed := t.Sub(start)
-	// [from, to) windows in milliseconds: today so far, and yesterday up to the same time of day.
-	cur := [2]int64{start.UnixMilli(), t.UnixMilli() + 1}
-	prev := [2]int64{yStart.UnixMilli(), yStart.Add(elapsed).UnixMilli() + 1}
+type activityApp struct {
+	key, bundle string
+	cur, prev   activityCounts
+	analytics   bool
+}
 
-	type app struct {
-		key, bundle string
-		cur, prev   todayCounts
-		analytics   bool
-	}
-	byBundle := map[string]*app{}
+func appsForWindows(ctx context.Context, tx *sql.Tx, p Params, cur, prev [2]int64, withDaily bool) ([]*activityApp, error) {
+	byBundle := map[string]*activityApp{}
 	for key, bundle := range p.Apps {
-		byBundle[bundle] = &app{key: key, bundle: bundle, analytics: true}
+		byBundle[bundle] = &activityApp{key: key, bundle: bundle, analytics: true}
 	}
 
-	events := func(key string, w [2]int64, c *todayCounts) error {
-		return db.QueryRowContext(ctx, `
+	events := func(key string, w [2]int64, c *activityCounts) error {
+		if withDaily {
+			return dailyActivity(ctx, tx, key, w, c, cur[0])
+		}
+		return tx.QueryRowContext(ctx, `
 			SELECT COUNT(DISTINCT install_id),
 				COALESCE(SUM(name = 'session.started'), 0),
 				COUNT(DISTINCT CASE WHEN name = 'paywall.shown' THEN install_id END),
@@ -55,15 +54,15 @@ func today(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 			FROM events WHERE app = ? AND env = 'production' AND ts >= ? AND ts < ?`, key, w[0], w[1]).
 			Scan(&c.active, &c.sessions, &c.paywall, &c.errors)
 	}
-	fresh := func(key string, w [2]int64, c *todayCounts) error {
-		return db.QueryRowContext(ctx, `
+	fresh := func(key string, w [2]int64, c *activityCounts) error {
+		return tx.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM installs WHERE app = ? AND env = 'production'
 				AND first_seen >= ? AND first_seen < ? AND local_date(first_seen) = local_date(acquired_at)`, key, w[0], w[1]).Scan(&c.fresh)
 	}
 	for _, a := range byBundle {
 		for _, x := range []struct {
 			w [2]int64
-			c *todayCounts
+			c *activityCounts
 		}{{cur, &a.cur}, {prev, &a.prev}} {
 			if err := events(a.key, x.w, x.c); err != nil {
 				return nil, err
@@ -74,11 +73,11 @@ func today(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		}
 	}
 
-	sumMoney := func(w [2]int64, pick func(*app) *todayCounts) error {
-		rs, err := db.QueryContext(ctx, `
+	sumMoney := func(w [2]int64, pick func(*activityApp) *activityCounts) error {
+		rs, err := tx.QueryContext(ctx, `
 			SELECT bundle_id, COALESCE(SUM(revenue_sign * amount), 0),
 				COALESCE(SUM(revenue_sign > 0 AND price_milli > 0), 0),
-				COALESCE(SUM(revenue_sign > 0 AND price_milli = 0), 0),
+				COALESCE(SUM(`+store.FreeTrialSQL+`), 0),
 				COALESCE(SUM(revenue_sign < 0), 0)
 			FROM appstore_events WHERE environment = 'Production' AND revenue_sign != 0 AND signed_at >= ? AND signed_at < ?
 			GROUP BY bundle_id`, w[0], w[1])
@@ -88,39 +87,74 @@ func today(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		defer rs.Close()
 		for rs.Next() {
 			var b string
-			var c todayCounts
+			var c activityCounts
 			if err := rs.Scan(&b, &c.gross, &c.sales, &c.trials, &c.refunds); err != nil {
 				return err
 			}
 			if byBundle[b] == nil {
-				byBundle[b] = &app{bundle: b}
+				byBundle[b] = &activityApp{bundle: b}
 			}
 			x := pick(byBundle[b])
 			x.gross, x.sales, x.trials, x.refunds = c.gross, c.sales, c.trials, c.refunds
 		}
 		return rs.Err()
 	}
-	if err := sumMoney(cur, func(a *app) *todayCounts { return &a.cur }); err != nil {
+	if err := sumMoney(cur, func(a *activityApp) *activityCounts { return &a.cur }); err != nil {
 		return nil, err
 	}
-	if err := sumMoney(prev, func(a *app) *todayCounts { return &a.prev }); err != nil {
+	if err := sumMoney(prev, func(a *activityApp) *activityCounts { return &a.prev }); err != nil {
 		return nil, err
 	}
 
-	list := make([]*app, 0, len(byBundle))
+	list := make([]*activityApp, 0, len(byBundle))
 	for _, a := range byBundle {
 		list = append(list, a)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].bundle < list[j].bundle })
 
-	var tc, tp todayCounts
+	return list, nil
+}
+
+func activityAppsTable(list []*activityApp) Table {
 	apps := Table{Name: "apps", Columns: []string{"bundle_id", "app", "analytics", "active_users", "prev_active_users", "new_users", "prev_new_users",
-		"sessions", "prev_sessions", "paywall_users", "sales", "trials", "refunds", "gross", "prev_gross", "errors"}}
+		"sessions", "prev_sessions", "paywall_users", "sales", "trials", "refunds", "gross", "prev_gross", "errors", "prev_sales"}}
 	for _, a := range list {
 		c, pr := a.cur, a.prev
+		var paywall, errs any = c.paywall, c.errors
+		if c.rawIncomplete {
+			paywall, errs = nil, nil
+		}
 		apps.Rows = append(apps.Rows, []any{a.bundle, a.key, a.analytics, c.active, pr.active, c.fresh, pr.fresh,
-			c.sessions, pr.sessions, c.paywall, c.sales, c.trials, c.refunds, money(c.gross), money(pr.gross), c.errors})
-		for _, x := range [][2]*todayCounts{{&tc, &c}, {&tp, &pr}} {
+			c.sessions, pr.sessions, paywall, c.sales, c.trials, c.refunds, money(c.gross), money(pr.gross), errs, pr.sales})
+	}
+	return apps
+}
+
+func today(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
+	t := now().In(tz.Location())
+	start := activityDayStart(t)
+	yesterday := time.Date(t.Year(), t.Month(), t.Day()-1, 12, 0, 0, 0, tz.Location())
+	yStart := activityDayStart(yesterday)
+	// Match local clock times even when a change in UTC offset makes the days different lengths.
+	cur := [2]int64{start.UnixMilli(), t.UnixMilli() + 1}
+	prev := [2]int64{yStart.UnixMilli(), min(activityCutoff(yesterday, t), start.UnixMilli())}
+
+	// A late SDK batch must not change the hourly curve between reading the totals and its last point.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	list, err := appsForWindows(ctx, tx, p, cur, prev, false)
+	if err != nil {
+		return nil, err
+	}
+	apps := activityAppsTable(list)
+	var tc, tp activityCounts
+	for _, a := range list {
+		c, pr := a.cur, a.prev
+		for _, x := range [][2]*activityCounts{{&tc, &c}, {&tp, &pr}} {
 			s, v := x[0], x[1]
 			s.active, s.fresh, s.sessions, s.paywall, s.errors = s.active+v.active, s.fresh+v.fresh, s.sessions+v.sessions, s.paywall+v.paywall, s.errors+v.errors
 			s.gross, s.sales, s.trials, s.refunds = s.gross+v.gross, s.sales+v.sales, s.trials+v.trials, s.refunds+v.refunds
@@ -140,48 +174,60 @@ func today(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 	period := Table{Name: "period", Columns: []string{"day", "yesterday", "now_local", "hour"},
 		Rows: [][]any{{start.Format("2006-01-02"), yStart.Format("2006-01-02"), t.Format("15:04"), t.Hour()}}}
 
-	// Hourly active users: today per app, yesterday's whole day for the shape of the rest of today.
-	hourly := Table{Name: "hourly", Columns: []string{"app", "hour", "today", "yesterday"}, Rows: [][]any{}}
+	// Only an install's first active hour each day contributes to cumulative users.
+	hourly := Table{Name: "hourly", Columns: []string{"app", "hour", "today", "yesterday", "cumulative_today", "cumulative_yesterday"}, Rows: [][]any{}}
+	type hourCounts struct{ active, first int }
 	for _, a := range list {
 		if !a.analytics {
 			continue
 		}
-		counts := map[int][2]int{}
-		rs, err := db.QueryContext(ctx, `
-			SELECT ts >= ?, CAST(substr(local_datetime(ts), 12, 2) AS INTEGER) AS h, COUNT(DISTINCT install_id)
-			FROM events WHERE app = ? AND env = 'production' AND ts >= ? AND ts < ?
-			GROUP BY 1, 2`, cur[0], a.key, prev[0], cur[1])
+		var current, previous [24]hourCounts
+		rs, err := tx.QueryContext(ctx, `
+			WITH active_hours AS (
+				SELECT DISTINCT ts >= ? AS is_today, install_id, CAST(substr(local_datetime(ts), 12, 2) AS INTEGER) AS h
+				FROM events WHERE app = ? AND env = 'production' AND ts >= ? AND ts < ?
+			), first_hours AS (
+				SELECT is_today, h, MIN(h) OVER (PARTITION BY is_today, install_id) AS first_hour
+				FROM active_hours
+			)
+			SELECT is_today, h, COUNT(*), SUM(h = first_hour)
+			FROM first_hours GROUP BY is_today, h`, cur[0], a.key, prev[0], cur[1])
 		if err != nil {
 			return nil, err
 		}
 		for rs.Next() {
 			var isToday bool
-			var h, n int
-			if err := rs.Scan(&isToday, &h, &n); err != nil {
+			var h int
+			var counts hourCounts
+			if err := rs.Scan(&isToday, &h, &counts.active, &counts.first); err != nil {
 				rs.Close()
 				return nil, err
 			}
-			v := counts[h]
 			if isToday {
-				v[0] = n
+				current[h] = counts
 			} else {
-				v[1] = n
+				previous[h] = counts
 			}
-			counts[h] = v
 		}
 		rs.Close()
 		if err := rs.Err(); err != nil {
 			return nil, err
 		}
+		var total, prevTotal int
 		for h := 0; h < 24; h++ {
-			var td any
+			prevTotal += previous[h].first
+			var td, cumulative any
 			if h <= t.Hour() {
-				td = counts[h][0]
+				total += current[h].first
+				td, cumulative = current[h].active, total
 			}
-			hourly.Rows = append(hourly.Rows, []any{a.key, h, td, counts[h][1]})
+			hourly.Rows = append(hourly.Rows, []any{a.key, h, td, previous[h].active, cumulative, prevTotal})
 		}
 	}
 
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	feed, err := portfolioFeed(ctx, db, cur[0])
 	if err != nil {
 		return nil, err

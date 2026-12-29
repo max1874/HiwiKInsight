@@ -88,6 +88,25 @@ func scenarios() map[string]mailInput {
 			Amount: f(10.0),
 			Stats:  &store.Stats{Today: store.Period{Sales: 2, Refunds: 1, Net: 9.98}, Month: store.Period{Sales: 41, Refunds: 2, Net: 389.6}},
 		}),
+		// Only a subscription starts a free trial; a lifetime product redeemed at price 0 is just free
+		"trial-start": base(mailInput{
+			AppName: "Ledger",
+			Payload: payload("SUBSCRIBED", "INITIAL_BUY", "com.example.ledger", "Production"),
+			Tx: &appstore.TransactionInfo{TransactionID: "2000000899990003", OriginalTransactionID: "2000000899990003",
+				ProductID: "com.example.ledger.pro.yearly", Type: "Auto-Renewable Subscription", Storefront: "USA",
+				Currency: "USD", Price: 0, PurchaseDate: now, ExpiresDate: now + 7*24*3600*1000, TransactionReason: "PURCHASE", OfferType: 1},
+			Amount: f(0),
+			Stats:  &store.Stats{Today: store.Period{Trials: 1}},
+		}),
+		"free-lifetime": base(mailInput{
+			AppName: "Pawprint",
+			Payload: payload("ONE_TIME_CHARGE", "", "com.example.pawprint", "Production"),
+			Tx: &appstore.TransactionInfo{TransactionID: "2000000812349999", OriginalTransactionID: "2000000812349999",
+				ProductID: "com.example.pawprint.pro.lifetime", Type: "Non-Consumable", Storefront: "CHN",
+				Currency: "CNY", Price: 0, PurchaseDate: now, TransactionReason: "PURCHASE", OfferType: 3, OfferIdentifier: "Lifetime giveaway"},
+			Amount: f(0),
+			Stats:  &store.Stats{},
+		}),
 		"test": base(mailInput{
 			AppName: "Pawprint",
 			Payload: payload("TEST", "", "com.example.pawprint", "Sandbox"),
@@ -128,6 +147,18 @@ func TestRenderScenarios(t *testing.T) {
 	if v := buildView(s["refund"]); v.Amount != "-HK$78.00" || !strings.Contains(v.AmountNote, "≈ $10.00") {
 		t.Errorf("unexpected refund amount: %q / %q", v.Amount, v.AmountNote)
 	}
+	if v := buildView(s["trial-start"]); v.Amount != "Free trial" {
+		t.Errorf("trial start amount = %q", v.Amount)
+	}
+	if v := buildView(s["free-lifetime"]); v.Amount != "Code redeemed" {
+		t.Errorf("offer-code lifetime amount = %q", v.Amount)
+	}
+	free := s["free-lifetime"]
+	tx := *free.Tx
+	tx.OfferType, free.Tx = 0, &tx
+	if v := buildView(free); v.Amount != "Free" {
+		t.Errorf("free lifetime amount = %q", v.Amount)
+	}
 	text := renderText(buildView(s["purchase"]))
 	for _, want := range []string{"Entry point: Record limit", "Install age: day 12", "Paywall views: paywall view #3", "Device: iPhone 16 Pro / iOS 26.1"} {
 		if !strings.Contains(text, want) {
@@ -141,6 +172,44 @@ func TestRenderScenarios(t *testing.T) {
 	i18n.Set("zh")
 	if v := buildView(s["purchase"]); v.Subject != "Pawprint · 新购买 +$9.99 Lifetime (美国) · 今日第 3 笔" {
 		t.Errorf("unexpected zh purchase subject: %q", v.Subject)
+	}
+}
+
+func TestChatCoversChargesRefundsAndTest(t *testing.T) {
+	for typ, want := range map[string]bool{
+		"ONE_TIME_CHARGE": true, "SUBSCRIBED": true, "DID_RENEW": true, "REFUND": true, "REFUND_REVERSED": true, "TEST": true,
+		"EXPIRED": false, "DID_CHANGE_RENEWAL_STATUS": false, "DID_FAIL_TO_RENEW": false,
+	} {
+		if got := sendsToChat(typ, nil); got != want {
+			t.Errorf("sendsToChat(%s) = %v", typ, got)
+		}
+	}
+	if sendsToChat("SUBSCRIBED", &appstore.TransactionInfo{OfferType: 1}) {
+		t.Error("a free-trial start was sent to chat")
+	}
+	if !sendsToChat("SUBSCRIBED", &appstore.TransactionInfo{Price: 28000}) {
+		t.Error("a paid subscription was not sent to chat")
+	}
+}
+
+func TestRenderChat(t *testing.T) {
+	defer i18n.Set("en")
+	i18n.Set("en")
+	v := buildView(scenarios()["purchase"])
+	got := renderChat(v)
+	for _, want := range []string{v.AmountNote, "This month: "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("chat body misses %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got+v.Headline, "oday") {
+		t.Errorf("chat message reports the day:\n%s\n%s", v.Headline, got)
+	}
+	if strings.Contains(got, "Notification ID") {
+		t.Errorf("chat body carries notification metadata:\n%s", got)
+	}
+	if got := renderChat(buildView(mailInput{AppName: "Pawprint", Payload: payload("TEST", "", "com.example.pawprint", "Sandbox")})); got != "" {
+		t.Errorf("test notification should only have a subject, got:\n%s", got)
 	}
 }
 

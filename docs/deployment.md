@@ -4,7 +4,7 @@ HiwiKInsight is a single process with a single SQLite database. It needs:
 
 - A public HTTPS URL, because the SDK and Apple's App Store Server Notifications must reach it.
 - A persistent directory for the database (`hiwikinsight.db`, plus its `-wal` and `-shm` files) and the session secret (`session.key`).
-- Outbound HTTPS to `api.appstoreconnect.apple.com` (if App Store Connect sync is configured), `open.er-api.com` (exchange rates) and your SMTP server.
+- Outbound HTTPS to `api.appstoreconnect.apple.com` (if App Store Connect sync is configured), `open.feishu.cn` or `open.larksuite.com` (if `feishu` is configured), `open.er-api.com` (exchange rates) and your SMTP server.
 
 Two supported setups follow: Docker Compose with Caddy, and a binary with systemd behind nginx.
 
@@ -104,6 +104,8 @@ Caddy sets `X-Forwarded-For` and `X-Forwarded-Proto` by default; the nginx examp
 
 Body size: SDK batches are at most 256 KB compressed and App Store notifications at most 256 KB, so a 2 MB proxy limit is ample.
 
+If App Store Connect and the dashboard are enabled, the server can fetch icons for configured bundle IDs from App Store Connect and Apple’s image CDN (`*.mzstatic.com` over HTTPS). If those requests fail, the dashboard uses the last cached icon or a fallback.
+
 ## Health check
 
 `GET /healthz` returns `200 ok`. It does not require authentication.
@@ -113,6 +115,8 @@ Body size: SDK batches are at most 256 KB compressed and App Store notifications
 All state is in `data_dir`:
 
 - `hiwikinsight.db` (and, while the server runs, `hiwikinsight.db-wal` and `hiwikinsight.db-shm`)
+- `app-order/` (personal app order for each dashboard account, created on first save)
+- `app-icons/` (optional cache, rebuilt from App Store Connect)
 - `session.key` (optional to back up; losing it only signs everyone out)
 
 The database runs in WAL mode, so the main file alone is not a consistent copy while the server is running. Use one of:
@@ -134,16 +138,16 @@ The database runs in WAL mode, so the main file alone is not a consistent copy w
 
 2. **Copy while stopped**: stop the server (which checkpoints and closes the database), then copy the whole `data_dir`, including any `-wal` file.
 
-Restore by stopping the server, replacing `hiwikinsight.db` (and removing stale `-wal`/`-shm` files), and starting it again.
+An online SQLite backup covers the database only. Copy `app-order/` separately to retain personal app order. To restore, stop the server, replace `hiwikinsight.db` (removing stale `-wal`/`-shm` files), restore the preference directory if needed, and restart the server.
 
 The `sqlite3` CLI can open and back up the database, but queries on views that use HiwiKInsight's SQL functions (for example `v_user_summary`, which uses `local_date()`) fail there; use `insight sql` for queries.
 
 ## Upgrades and migrations
 
-1. Back up the database.
+1. Back up the database, configuration and dashboard preferences. Read [CHANGELOG.md](../CHANGELOG.md) and validate the configuration with the new binary’s `check-config` before restarting. Check other processes sharing this file before adding optional keys.
 2. Docker: `docker compose pull && docker compose up -d`. Binary: replace `/usr/local/bin/hiwikinsight` and `insight`, then `sudo systemctl restart hiwikinsight`.
 3. Schema migrations run automatically at startup, in order, each in a transaction, tracked with `PRAGMA user_version`. They are append-only, so upgrading from any earlier version is supported. Downgrading to a binary that does not know the newer migrations is not supported; restore the backup instead.
-4. Read [CHANGELOG.md](../CHANGELOG.md) for config changes. Unknown config keys are rejected, so run `check-config` with the new binary before restarting.
+4. When rolling back to a binary with the same schema, restore its configuration too. Older versions reject unknown keys such as `apps[].dashboard_name` and `dashboard.pinned_apps`.
 
 On shutdown (SIGINT/SIGTERM) the server stops accepting requests and flushes queued events before exiting.
 

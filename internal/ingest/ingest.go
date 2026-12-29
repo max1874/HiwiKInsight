@@ -38,7 +38,7 @@ var contextKeys = []string{
 	"region", "storefront", "env", "appearance", "text_size",
 }
 
-var envs = map[string]bool{"production": true, "sandbox": true, "xcode": true}
+var envs = map[string]bool{"production": true, "sandbox": true, "xcode": true, "unknown": true}
 
 type enqueuer interface{ Enqueue(*store.Batch) bool }
 
@@ -48,7 +48,7 @@ type Handler struct {
 	dailyCap int
 	now      func() time.Time
 	// Released reports whether an app's "version + build" has been released on the App Store; known = false
-	// means the list is not ready yet. When nil, no fallback is applied (App Store Connect not configured).
+	// means there is insufficient evidence. When nil, no fallback is applied (App Store Connect not configured).
 	Released func(app, version, build string) (released, known bool)
 
 	mu     sync.Mutex
@@ -112,10 +112,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !envs[env] {
 		env = "unknown"
 	}
-	// The SDK falls back to production when AppTransaction is unavailable; a build that was never released can only come from TestFlight
-	if env == "production" && h.Released != nil {
-		if released, known := h.Released(req.App, ctx["app_version"], ctx["build"]); known && !released {
-			env = "sandbox"
+	// A verified transaction can precede the next ASC refresh. This hint only
+	// affects analytics, never payment verification or access control.
+	confirmed := env == "production" && req.Context["env_source"] == "app_transaction"
+	// The ASC query is iOS-only. Schema 1 permits omitting the OS.
+	ios := ctx["os"] == "" || ctx["os"] == "iOS" || ctx["os"] == "iPadOS"
+	if ios && env == "production" && !confirmed && h.Released != nil {
+		if released, known := h.Released(req.App, ctx["app_version"], ctx["build"]); known {
+			confirmed = released
+			if !released {
+				env = "sandbox"
+			}
 		}
 	}
 
@@ -123,7 +130,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	offset := received.UnixMilli() - req.SentAt
 	trustClock := req.SentAt > 0 && time.Duration(abs(offset))*time.Millisecond <= maxSkew
 
-	b := &store.Batch{App: req.App, InstallID: installID, Env: env, Context: ctx, ReceivedAt: received.UnixMilli()}
+	b := &store.Batch{App: req.App, InstallID: installID, Env: env, ProductionConfirmed: confirmed, Context: ctx, ReceivedAt: received.UnixMilli()}
 	dropped := 0
 	for _, e := range req.Events {
 		id := strings.ToLower(strings.TrimSpace(e.ID))
