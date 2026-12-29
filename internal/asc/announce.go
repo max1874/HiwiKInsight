@@ -3,6 +3,7 @@ package asc
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/RedHiwiK/HiwiKInsight/internal/i18n"
@@ -52,15 +53,15 @@ func salesMessage(period string, recs []store.SalesRecord, names map[string]stri
 			amount = i18n.Money(r.Units*r.ProceedsPerUnit, r.ProceedsCurrency)
 		}
 		line := fmt.Sprintf(t("%s · %s · %s · proceeds %s (customer paid %s)", "%s · %s · %s · 到手 %s（顾客付 %s）"),
-			names[r.BundleID], cmp.Or(names[r.SKU], r.Title), r.Country, amount, i18n.Money(r.CustomerPrice, r.CustomerCurrency))
+			names[r.BundleID], cmp.Or(names[r.SKU], r.Title), r.Country, amount, i18n.Money(r.CustomerPrice*math.Abs(r.Units), r.CustomerCurrency))
 		if n := int(r.Units); n > 0 {
 			sales += n
 		} else {
 			refunds -= n
 			line = t("Refund", "退款") + " · " + line
 		}
-		if r.Units > 1 || r.Units < -1 {
-			line += fmt.Sprintf(" ×%d", int(r.Units))
+		if n := math.Abs(r.Units); n > 1 {
+			line += fmt.Sprintf(" ×%.0f", n)
 		}
 		lines = append(lines, line)
 	}

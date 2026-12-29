@@ -51,22 +51,21 @@ func NewSyncer(c *Client, st *store.Store, fx converter) *Syncer {
 // Loop syncs once at startup (the first run backfills history: about 400 requests and a few minutes), then every 6 hours.
 // Chat hears about the first failed sync and the next successful one, not every failure in between.
 func (s *Syncer) Loop() {
-	failing := false
+	failing := false // Chat has heard of a failure and not yet of the recovery
 	for {
 		start := time.Now()
 		n, err := s.SyncOnce()
 		if err != nil {
 			slog.Error("asc sync failed", "error", err, "reports", n)
 			if !failing {
-				s.say(syncFailedMessage(err))
+				failing = s.say(syncFailedMessage(err))
 			}
 		} else {
 			slog.Info("asc sync done", "reports", n, "took", time.Since(start).Round(time.Second).String())
 			if failing {
-				s.say(syncRecoveredMessage(n))
+				failing = !s.say(syncRecoveredMessage(n))
 			}
 		}
-		failing = err != nil
 		// Analytics reports (store impressions, product pages, downloads by source) sync separately; a failure does not affect sales reports
 		start = time.Now()
 		if n, err := s.SyncAnalytics(); err != nil {
@@ -78,15 +77,17 @@ func (s *Syncer) Loop() {
 	}
 }
 
-func (s *Syncer) say(subject, body string) {
+// say reports whether the message needs no further attempt: a failed one is due again at the next sync.
+func (s *Syncer) say(subject, body string) bool {
 	if s.Chat == nil {
-		return
+		return true
 	}
 	if err := s.Chat.Send(subject, body, ""); err != nil {
 		slog.Error("sync message failed", "subject", subject, "error", err)
-	} else {
-		slog.Info("sync message sent", "subject", subject)
+		return false
 	}
+	slog.Info("sync message sent", "subject", subject)
+	return true
 }
 
 // SyncOnce fetches all missing daily / monthly reports and returns the number of reports stored.
