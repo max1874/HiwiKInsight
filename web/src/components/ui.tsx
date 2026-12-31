@@ -616,7 +616,7 @@ export function DataTable<T>({
 
 /** Inline bar */
 export function InlineBar({ value, max, color = 'var(--primary)' }: { value: number; max: number; color?: string }) {
-  const w = max > 0 ? Math.max(2, (value / max) * 100) : 0
+  const w = max > 0 && value > 0 ? Math.max(2, (value / max) * 100) : 0
   return (
     <div className="h-1.5 w-full min-w-16 overflow-hidden rounded-[3px] bg-primary-soft">
       <div className="h-full rounded-[3px] transition-[width] duration-[var(--spring-dur)] ease-[var(--spring)]" style={{ width: `${w}%`, background: color }} />

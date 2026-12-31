@@ -42,6 +42,7 @@ type Client struct {
 	key  *ecdsa.PrivateKey
 	http *http.Client
 	base string
+	shop string // public App Store lookup API
 
 	mu     sync.Mutex
 	token  string
@@ -65,7 +66,7 @@ func NewClient(cfg Config) (*Client, error) {
 	if !ok {
 		return nil, errors.New("asc: key is not ECDSA")
 	}
-	return &Client{cfg: cfg, key: ec, http: &http.Client{Timeout: 60 * time.Second}, base: apiBase}, nil
+	return &Client{cfg: cfg, key: ec, http: &http.Client{Timeout: 60 * time.Second}, base: apiBase, shop: "https://itunes.apple.com"}, nil
 }
 
 // jwt creates or reuses an ES256 token (renewed 2 minutes before expiry).

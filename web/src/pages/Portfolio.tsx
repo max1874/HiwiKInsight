@@ -135,6 +135,7 @@ export function PortfolioPage() {
 
   // App colors and names: palette slots from meta; bundles not in meta take the remaining slots; names prefer the dashboard app name
   const bundles = [...new Set([...apps.map((a) => String(a.bundle_id)), ...meta.apps.map((a) => a.bundle), ...feed.map((f) => String(f.bundle_id)),
+    ...trend.map((m) => String(m.bundle_id)), ...storeApps.map((a) => String(a.bundle_id)),
     ...todayApps.map((a) => String(a.bundle_id))])]
     .filter(Boolean)
     .sort((a, b) => a.localeCompare(b))
@@ -327,7 +328,7 @@ export function PortfolioPage() {
             ) : <EmptyState />}
           </Card>
 
-          <Card title={t('App 对比', 'App comparison')} info={t('本月至今与上月同期比较；月活、新增来自自建埋点（近 30 天，正式环境）', 'Month to date vs. same period last month; MAU and new users come from in-house analytics (last 30 days, production)')}>
+          <Card title={t('App 对比', 'App comparison')} info={t('只列 App Store 在售的 App；本月至今与上月同期比较；月活、新增来自自建埋点（近 30 天，正式环境）', 'Only apps currently on the App Store. Month to date vs. same period last month; MAU and new users come from in-house analytics (last 30 days, production)')}>
             <DataTable
               columns={columns}
               data={apps}

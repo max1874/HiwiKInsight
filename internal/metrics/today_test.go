@@ -40,6 +40,8 @@ func TestToday(t *testing.T) {
 		batch("B", "production", installed("2026-09-10"), ev("session.started", "2026-09-22", 10, nil), ev("session.started", "2026-09-23", 11, nil)),
 		// C: only yesterday afternoon (after 12:30, not counted)
 		batch("C", "production", installed("2026-09-10"), ev("session.started", "2026-09-22", 15, nil)),
+		// E: an app off the App Store, used only yesterday afternoon
+		{App: "gone", InstallID: "E", Env: "production", Events: []store.AnalyticsEvent{ev("session.started", "2026-09-22", 15, nil)}},
 		// D: sandbox, ignored
 		batch("D", "sandbox", installed("2026-09-23"), ev("session.started", "2026-09-23", 10, nil)),
 	}); err != nil {
@@ -59,9 +61,17 @@ func TestToday(t *testing.T) {
 	rec("n3", "ONE_TIME_CHARGE", 1, 6000, 6, "2026-09-22", 9) // yesterday before 12:30
 	rec("n4", "REFUND", -1, 6000, 6, "2026-09-22", 20)
 
-	res, err := Run(context.Background(), s.ReadOnly(), "today", Params{Apps: map[string]string{"pawprint": "com.example.pawprint"}})
+	// None of them is on the App Store. draft has nothing to show; gone still counts in yesterday's hours.
+	if err := s.ReplaceASCApps([]store.ASCApp{{AppleID: "1", BundleID: "com.example.live"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(context.Background(), s.ReadOnly(), "today",
+		Params{Apps: map[string]string{"pawprint": "com.example.pawprint", "gone": "com.example.gone", "draft": "com.example.draft"}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if apps := table(t, res, "apps").Rows; len(apps) != 2 || apps[0][1] != "gone" || apps[1][1] != "pawprint" {
+		t.Errorf("apps = %v, want gone and pawprint", apps)
 	}
 	kpi := map[string][]any{}
 	for _, r := range table(t, res, "kpis").Rows {

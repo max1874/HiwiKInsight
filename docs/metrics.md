@@ -216,9 +216,9 @@ Extra parameters: none.
 
 ## portfolio
 
-> Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed
+> Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison of the apps currently on the App Store (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed
 
-Covers every app in the App Store Connect account; `app` and `env` do not filter it. Requires App Store Connect sync ([app-store-setup.md](app-store-setup.md)). Report days are Pacific Time days, as Apple defines them; "month to date" ends on the newest report day.
+Totals cover every app in the App Store Connect account. `apps` lists only those currently on the App Store, as found by Apple's public lookup in the US, China, Japan, UK, Germany, France, South Korea, Brazil, India or Australia storefront. `app` and `env` do not filter it. Requires App Store Connect sync ([app-store-setup.md](app-store-setup.md)). Report days are Pacific Time days, as Apple defines them; "month to date" ends on the newest report day.
 
 Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses `from`/`to`; aggregated by month when longer than 92 days).
 
@@ -228,7 +228,7 @@ Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses 
 | `kpis` | `key`, `current`, `previous`; keys: `mtd_proceeds`, `last_month_proceeds`, `ytd_proceeds`, `last_12m_proceeds`, `all_time_proceeds`, `mtd_downloads`, `mtd_paid_units`, `mtd_refunds` (previous = same days last month where present), `live_after_report` (current = real-time net amount from notifications after the newest report day, previous = number of paid transactions) |
 | `period` | `this_month`, `through_day`, `last_month`, `last_month_same_day`, `range`, `range_from`, `range_to`, `granularity` |
 | `trend` | `bucket`, `bundle_id`, `proceeds`, `downloads` |
-| `apps` | `bundle_id`, `app` (configured key, if any), `asc_name`, `mtd_proceeds`, `prev_same_proceeds`, `last_month_proceeds`, `last_12m_proceeds`, `share_12m_pct`, `mtd_downloads`, `prev_same_downloads`, `mau_30d`, `new_users_30d`, `analytics` (whether the app sends SDK events) |
+| `apps` | `bundle_id`, `app` (configured key, if any), `asc_name`, `mtd_proceeds`, `prev_same_proceeds`, `last_month_proceeds`, `last_12m_proceeds`, `share_12m_pct` (of every app's proceeds), `mtd_downloads`, `prev_same_downloads`, `mau_30d`, `new_users_30d`, `analytics` (whether the app sends SDK events) |
 | `structure` | `kind` (`subscription_new`, `subscription_renewal`, `iap`, `paid_download`, `other`), `proceeds`, `units` |
 | `countries` | `country`, `proceeds`, `downloads` (sorted by proceeds, then downloads) |
 | `daily` | `day`, `proceeds`, `downloads` (last 30 report days) |
@@ -236,9 +236,9 @@ Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses 
 
 ## today
 
-> Production activity across all apps in the reporting time zone. Totals compare today so far with yesterday up to the same time for active users (distinct install_ids with any event, summed across apps), truly new users (acquisition day matches first production activity), sessions (session.started), distinct paywall viewers (paywall.shown), error events, gross (App Store prices before commission less refunds, in the base currency), paid sales (price > 0), free-trial starts and refunds. Per-app comparisons cover active users, new users, sessions, gross and paid sales. Hourly counts include distinct users within each hour and since local midnight through that hour, for today up to now and all of yesterday. Also includes today's App Store notifications.
+> Production activity across all apps in the reporting time zone. Totals compare today so far with yesterday up to the same time for active users (distinct install_ids with any event, summed across apps), truly new users (acquisition day matches first production activity), sessions (session.started), distinct paywall viewers (paywall.shown), error events, gross (App Store prices before commission less refunds, in the base currency), paid sales (price > 0), free-trial starts and refunds. Per-app comparisons cover active users, new users, sessions, gross and paid sales; an app not on the App Store is listed only when it has active users on the days compared or transactions in either window. Hourly counts include distinct users within each hour and since local midnight through that hour, for today up to now and all of yesterday. Also includes today's App Store notifications.
 
-Covers every configured app plus any bundle with notifications in either window; `app`, `env`, `from` and `to` do not filter it. Uses only real-time sources (SDK events and App Store notifications), since App Store Connect reports lag about two days.
+Covers every configured app plus any bundle with notifications in either window. When App Store Connect is set up, an app that is not on the App Store is listed only when it has active users on the days compared or transactions in either window. `app`, `env`, `from` and `to` do not filter it. Uses only real-time sources (SDK events and App Store notifications), since App Store Connect reports lag about two days.
 
 | Table | Columns |
 |---|---|
@@ -264,7 +264,7 @@ Use `from` and `to` to select local calendar days, including both endpoints. The
 | `apps` | Same columns as [`today.apps`](#today), with `prev_*` values for the preceding window |
 | `daily` | `app`, `day`, `prev_day`, `current`, `previous`, `cumulative_current`, `cumulative_previous` |
 
-Each configured app has one `daily` row per selected day in chronological order. Days without activity have zero active users and carry forward the cumulative count. The last row's cumulative counts equal `active_users` and `prev_active_users` in `apps`. Sum those counts across apps for portfolio totals. An installation active on multiple days contributes once to its window total.
+Each app in `apps` that sends SDK events has one `daily` row per selected day in chronological order. Days without activity have zero active users and carry forward the cumulative count. The last row's cumulative counts equal `active_users` and `prev_active_users` in `apps`. Sum those counts across apps for portfolio totals. An installation active on multiple days contributes once to its window total.
 
 Complete days use retained daily activity and session counts even beyond `retention_days`. If raw events have expired in the selected window, `paywall_users` and `errors` return `null` for affected apps. A comparison ending at the current local time needs raw events for the previous window's final day. If those events are incomplete, the API returns HTTP 400 with `code: "incomplete_comparison"`. Shorten the range or set `to` before today to compare complete calendar days.
 

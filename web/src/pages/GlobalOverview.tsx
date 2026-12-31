@@ -100,6 +100,8 @@ export function GlobalOverview() {
     enabled: !pinnedOnly || pinned.length > 0,
     refetchInterval: live ? 60_000 : false,
   })
+  const listed = new Set(rows(query.data, 'apps').filter((r) => r.analytics).map((r) => String(r.bundle_id)))
+  const pinnedListed = pinned.filter((app) => listed.has(app.bundle))
   const period = rows(query.data, 'period')[0]
   // A rolling range becomes a completed period at midnight in the server's reporting zone.
   const rolledOver = live && !!period && (today ? String(period.day) > f.today : period.now_local === '24:00')
@@ -121,8 +123,8 @@ export function GlobalOverview() {
           <Segmented
             ariaLabel={t('App 范围', 'App scope')} value={pinnedOnly ? 'pinned' : 'all'}
             options={[
-              { value: 'all', label: t('全部 App', 'All apps') + ' · ' + apps.length },
-              { value: 'pinned', label: t('已置顶', 'Pinned') + ' · ' + (order.data ? pinned.length : '–') },
+              { value: 'all', label: t('全部 App', 'All apps') + ' · ' + (query.data ? listed.size : '–') },
+              { value: 'pinned', label: t('已置顶', 'Pinned') + ' · ' + (order.data && (query.data || !pinned.length) ? pinnedListed.length : '–') },
             ]}
             onChange={(scope) => f.set({ scope: scope === 'pinned' ? scope : null })}
           />
@@ -142,7 +144,7 @@ export function GlobalOverview() {
           hint={t('无法按当前时刻对比。请缩短日期范围，或将结束日期选在昨天及以前。',
             'A same-time comparison needs raw events. Shorten the range or choose an end date before today.')} /></Card>
       ) : (
-        <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()} empty={!apps.length}>
+        <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()} empty={!(pinnedOnly ? pinnedListed.length : listed.size)}>
           {query.data && period && <ActivitySummary key={today ? 'today' : 'daily'} data={query.data} pinnedOnly={pinnedOnly}
             timeline={{ days, asOf, hour: num(period.hour), current, previous, detailRange }} />}
         </QueryState>

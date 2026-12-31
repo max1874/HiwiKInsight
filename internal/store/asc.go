@@ -2,7 +2,7 @@ package store
 
 import "time"
 
-// ASCApp is an app in the App Store Connect account (used to map report rows to a bundle ID).
+// ASCApp is an app currently on the App Store.
 type ASCApp struct {
 	AppleID, BundleID, SKU, Name string
 }
@@ -18,18 +18,19 @@ type SalesRecord struct {
 	Subscription, SubPeriod                                string
 }
 
-func (s *Store) UpsertASCApps(apps []ASCApp) error {
+// ReplaceASCApps replaces the list of apps on the App Store.
+func (s *Store) ReplaceASCApps(apps []ASCApp) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM asc_apps`); err != nil {
+		return err
+	}
 	now := time.Now().UnixMilli()
 	for _, a := range apps {
-		if _, err := tx.Exec(`
-			INSERT INTO asc_apps (apple_id, bundle_id, sku, name, updated_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT (apple_id) DO UPDATE SET bundle_id = excluded.bundle_id, sku = excluded.sku,
-				name = excluded.name, updated_at = excluded.updated_at`,
+		if _, err := tx.Exec(`INSERT INTO asc_apps (apple_id, bundle_id, sku, name, updated_at) VALUES (?, ?, ?, ?, ?)`,
 			a.AppleID, a.BundleID, a.SKU, a.Name, now); err != nil {
 			return err
 		}
