@@ -162,8 +162,8 @@ function ActivitySummary({ data, pinnedOnly, timeline }: {
   const { apps } = useMeta()
   const { pinnedApps, absoluteChange } = usePrefs()
   const selected = rows(data, 'apps').filter((r) => r.app && (!pinnedOnly || pinnedApps.includes(String(r.bundle_id))))
-  const sum = (key: string) => selected.reduce((total, r) => total + num(r[key]), 0)
-  const byKey = new Map(selected.filter((r) => r.analytics).map((r) => [r.app, r]))
+  const measured = selected.filter((r) => r.analytics)
+  const byKey = new Map(measured.map((r) => [r.app, r]))
   const points = activityPoints(data, timeline.days)
   const activity = apps.flatMap((app) => {
     const row = byKey.get(app.key)
@@ -172,12 +172,14 @@ function ActivitySummary({ data, pinnedOnly, timeline }: {
   }).sort((a, b) => pinRank(pinnedApps, a.app.bundle) - pinRank(pinnedApps, b.app.bundle) || b.current - a.current)
   const active = activity.filter((a) => a.current > 0)
   const kpi = (field: string, label: string, info: string, suffix: string) => {
+    const counted = field === 'sales' ? selected : measured // sales come from App Store notifications, not the SDK
+    const sum = (key: string) => counted.reduce((total, r) => total + num(r[key]), 0)
     const current = sum(field)
     const previous = sum('prev_' + field)
     const absolute = absoluteChange || (previous === 0 && current !== 0)
     return (
-      <KpiCard label={label} value={fmtInt(current)} info={info} suffix={suffix}
-        note={selected.every((r) => r['prev_' + field] != null) && <>
+      <KpiCard label={label} value={fmtInt(counted.length ? current : null)} info={info} suffix={suffix}
+        note={counted.length > 0 && counted.every((r) => r['prev_' + field] != null) && <>
           <DeltaBadge value={absolute ? current - previous : delta(current, previous)} format={absolute ? fmtInt : undefined} />
           <span className="num text-caption text-text-3">{(timeline.days ? timeline.previous : t('昨日同期', 'Yesterday')) + ' ' + fmtInt(previous)}</span>
         </>}
