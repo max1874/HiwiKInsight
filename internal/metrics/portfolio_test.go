@@ -63,7 +63,7 @@ func TestPortfolio(t *testing.T) {
 	for _, r := range table(t, res, "apps").Rows {
 		apps[fmt.Sprint(r[0])] = r
 	}
-	if len(apps) != 2 { // off.app is configured and has sales, but is not on the App Store
+	if len(apps) != 2 { // off.app is configured and has a download, but is not on the App Store
 		t.Errorf("apps = %v, want a.app and b.app only", apps)
 	}
 	if got := fmt.Sprint(apps["a.app"][3]); got != "10" { // A this month: 20 - 10
@@ -74,6 +74,15 @@ func TestPortfolio(t *testing.T) {
 	}
 	if apps["a.app"][1] != "a" || apps["b.app"][1] != "" {
 		t.Errorf("analytics key mapping = %v / %v", apps["a.app"][1], apps["b.app"][1])
+	}
+
+	// A share is of every app's proceeds, on the App Store or not: b.app has 40 of 110.
+	must(s.ReplaceASCApps([]store.ASCApp{{AppleID: "2", BundleID: "b.app", SKU: "b", Name: "B"}}))
+	if res, err = Run(context.Background(), s.ReadOnly(), "portfolio", Params{App: "x", Env: "production", Today: "2026-09-23"}); err != nil {
+		t.Fatal(err)
+	}
+	if apps := table(t, res, "apps").Rows; len(apps) != 1 || fmt.Sprint(apps[0][7]) != "36.4" {
+		t.Errorf("apps = %v, want b.app only with a 36.4%% share", apps)
 	}
 
 	// Nothing on the App Store: an empty table, not a null one.
