@@ -30,6 +30,19 @@ func TestAppleApps(t *testing.T) {
 	must(err)
 	must(s.ReplaceASCApps([]store.ASCApp{{AppleID: "1", BundleID: "paw.app", Name: "Paw"}, {AppleID: "2", BundleID: "quiet.app", Name: "Quiet"},
 		{AppleID: "3", BundleID: "unlisted.app", Name: "Unlisted"}}))
+	p := Params{Apps: map[string]string{"pawprint": "paw.app", "quiet": "quiet.app"}, Today: "2026-09-23"}
+	apps := func(want string) {
+		t.Helper()
+		res, err := Run(context.Background(), s.ReadOnly(), "apple_apps", p)
+		must(err)
+		if got := fmt.Sprint(table(t, res, "apps").Rows); got != want {
+			t.Errorf("apps = %s, want %s", got, want)
+		}
+	}
+	// Before the first sales report nothing is known, which is not the same as zero
+	apps("[[quiet.app quiet Quiet <nil> <nil> <nil> <nil> <nil> <nil> <nil> <nil> <nil> <nil> <nil>] " +
+		"[unlisted.app  Unlisted <nil> <nil> <nil> <nil> <nil> <nil> <nil> <nil> <nil> <nil> <nil>]]")
+
 	f := func(v float64) *float64 { return &v }
 	dl := func(units float64) store.SalesRecord {
 		return store.SalesRecord{BundleID: "quiet.app", ProductType: "1", Category: "download", Units: units, Proceeds: f(0)}
@@ -48,16 +61,17 @@ func TestAppleApps(t *testing.T) {
 	usage("w3", "WEEKLY", "2026-09-14", 10, 46)
 	usage("m1", "MONTHLY", "2026-08-01", 37, 255)
 
-	p := Params{Apps: map[string]string{"pawprint": "paw.app", "quiet": "quiet.app"}, Today: "2026-09-23"}
 	res, err := Run(context.Background(), s.ReadOnly(), "apple_apps", p)
 	must(err)
 	if got, want := fmt.Sprint(table(t, res, "period").Rows), "[[2026-09-21 2026-09-14 2026-08-01]]"; got != want {
 		t.Errorf("period = %s, want %s", got, want)
 	}
-	if got, want := fmt.Sprint(table(t, res, "apps").Rows), "[[quiet.app quiet Quiet 2 5 5 10 49.97 10 13 46 50 37 255] "+
-		"[unlisted.app  Unlisted 0 0 0 0 0 <nil> <nil> <nil> <nil> <nil> <nil>]]"; got != want {
-		t.Errorf("apps = %s, want %s", got, want)
-	}
+	unlisted := " [unlisted.app  Unlisted 0 0 0 0 0 <nil> <nil> <nil> <nil> <nil> <nil>]]"
+	apps("[[quiet.app quiet Quiet 2 5 5 10 49.97 10 13 46 50 37 255]" + unlisted)
+
+	// A sale without an exchange rate leaves the sum unknown
+	must(s.ReplaceSales("DAILY", "2026-09-20", "ok", []store.SalesRecord{{BundleID: "quiet.app", ProductType: "IA1", Category: "iap", Units: 1, ProceedsPerUnit: 5}}))
+	apps("[[quiet.app quiet Quiet 2 5 5 10 <nil> 10 13 46 50 37 255]" + unlisted)
 
 	res, err = Run(context.Background(), s.ReadOnly(), "today", p)
 	must(err)

@@ -277,7 +277,7 @@ This fixed seven-day view uses the same tables and retention rules as [`global_a
 
 ## apple_apps
 
-> Apps on the App Store that never sent an SDK event, measured by Apple instead. Downloads (first-time) and proceeds (after commission and taxes, in the base currency) come from sales reports: the newest report day, the 7 days ending on it, the 7 days before and the last 30 days. Devices and sessions come from the App Sessions report for its newest week, the week before and its newest month; Apple counts only people who agreed to share analytics with developers, so real usage is higher, leaves out apps with too few of them (null), and counts a device again when its app or OS version changes within the period
+> Apps on the App Store that never sent an SDK event, measured by Apple instead. Downloads (first-time) and proceeds (after commission and taxes, in the base currency) come from sales reports: the newest report day, the 7 days ending on it, the 7 days before and the last 30 days (proceeds are null while a sale has no exchange rate). Devices and sessions come from the App Sessions report for its newest week, the week before and its newest month; Apple counts only people who agreed to share analytics with developers, so real usage is higher, leaves out apps with too few of them (null), and counts a device again when its app or OS version changes within the period
 
 Covers every app on the App Store that never sent an event, configured or not; `app`, `env`, `from` and `to` do not filter it. Empty without App Store Connect.
 

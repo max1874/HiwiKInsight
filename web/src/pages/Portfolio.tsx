@@ -553,7 +553,7 @@ function TodayView({ data, apps, feed, nameOf, keyOf, productOf }: {
           defaultSort={{ key: 'active_users', desc: true }}
           onRowClick={(r) => {
             const key = keyOf(String(r.bundle_id))
-            if (key) navigate(`${r.analytics ? '/overview' : '/acquisition'}?app=${key}`)
+            if (key) navigate(`${r.analytics ? '/overview' : '/revenue'}?app=${key}`)
           }}
         />
       </Card>

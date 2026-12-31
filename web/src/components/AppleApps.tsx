@@ -27,7 +27,7 @@ export function AppleApps({ only }: { only?: string[] }) {
     key, title, align: 'right', sortValue: (r) => num(r[current]), render: (r) => (
       <span className="inline-flex items-center gap-2">
         {fmtInt(r[current])}
-        <DeltaBadge value={r[current] == null || r[previous] == null ? null : delta(r[current], r[previous])} />
+        {r[current] != null && <DeltaBadge value={delta(r[current], r[previous])} />}
       </span>
     ),
   })
@@ -50,8 +50,8 @@ export function AppleApps({ only }: { only?: string[] }) {
   return (
     <Card
       title={t('Apple 统计的 App', 'Measured by Apple')}
-      info={t('这些 App 没有接入埋点，数字来自 Apple，不计入本页的合计。下载和到手收入来自销售报表，晚 1～2 天。设备和会话每周一份，只含同意共享分析数据的用户，实际更多；人数太少时 Apple 不给数字。',
-        'These apps send no events, so the numbers come from Apple and are not part of the totals on this page. Downloads and proceeds come from sales reports, one to two days behind. Devices and sessions come weekly and cover only people who share analytics, so real usage is higher; Apple gives no number when there are too few.')}
+      info={t('这些 App 没有接入埋点，数字来自 Apple，不计入本页的合计。下载和到手收入来自销售报表，晚 1～2 天。设备和会话每周一份，只含同意共享分析数据的用户，实际更多；周内更新过版本的设备可能重复计数，人数太少时 Apple 不给数字。',
+        'These apps send no events, so the numbers come from Apple and are not part of the totals on this page. Downloads and proceeds come from sales reports, one to two days behind. Devices and sessions come weekly and cover only people who share analytics, so real usage is higher; a device that updated during the week may count twice, and Apple gives no number when there are too few.')}
       actions={week && <span className="num text-small text-text-2">{t(`设备与会话：${week} 这一周`, `Devices and sessions: week of ${week}`)}</span>}
     >
       <DataTable
