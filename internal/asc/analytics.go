@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/RedHiwiK/HiwiKInsight/internal/store"
 )
 
 const (
@@ -27,6 +29,8 @@ const (
 	ReportDiscovery = "App Store Discovery and Engagement Standard"
 	// Downloads (by download type, source and country); same source as impressions, so per-source conversion is consistent
 	ReportDownloads = "App Downloads Standard"
+	// Sessions and active devices, only from people who share analytics with developers
+	ReportSessions = "App Sessions Standard"
 )
 
 // ReportRequest is one report request of an app.
@@ -109,10 +113,10 @@ func (c *Client) ReportID(requestID, name string) (string, error) {
 	return "", nil
 }
 
-// Instances lists all DAILY instances of a report.
-func (c *Client) Instances(reportID string) ([]ReportInstance, error) {
+// Instances lists all instances of a report for one granularity (DAILY / WEEKLY / MONTHLY).
+func (c *Client) Instances(reportID, granularity string) ([]ReportInstance, error) {
 	var out []ReportInstance
-	path := "/v1/analyticsReports/" + reportID + "/instances?" + url.Values{"filter[granularity]": {"DAILY"}, "limit": {"200"}}.Encode()
+	path := "/v1/analyticsReports/" + reportID + "/instances?" + url.Values{"filter[granularity]": {granularity}, "limit": {"200"}}.Encode()
 	for path != "" {
 		body, err := c.get(path, nil)
 		if err != nil {
@@ -287,6 +291,31 @@ type FunnelCounts struct {
 	Impressions, ImpressionsUnique int
 	PageViews, PageViewsUnique     int
 	FirstDownloads, Redownloads    int
+}
+
+// AggregateUsage adds up one app's sessions report by period (Date is the first day of the week or month).
+func AggregateUsage(appleID, bundleID, granularity string, rows []map[string]string) []store.UsageRecord {
+	byDate := map[string]*store.UsageRecord{}
+	for _, r := range rows {
+		date := r["Date"]
+		if date == "" || r["App Apple Identifier"] != appleID {
+			continue
+		}
+		u := byDate[date]
+		if u == nil {
+			u = &store.UsageRecord{Granularity: granularity, Date: date, BundleID: bundleID}
+			byDate[date] = u
+		}
+		sessions, _ := strconv.Atoi(r["Sessions"])
+		devices, _ := strconv.Atoi(r["Unique Devices"])
+		seconds, _ := strconv.Atoi(r["Total Session Duration"])
+		u.Sessions, u.Devices, u.DurationS = u.Sessions+sessions, u.Devices+devices, u.DurationS+seconds
+	}
+	out := make([]store.UsageRecord, 0, len(byDate))
+	for _, u := range byDate {
+		out = append(out, *u)
+	}
+	return out
 }
 
 // AggregateFunnel aggregates detail rows of both report types into FunnelKey; other dimensions (device, OS version, page type, ...) are merged.

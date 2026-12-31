@@ -10,6 +10,14 @@ import (
 	"github.com/RedHiwiK/HiwiKInsight/internal/store"
 )
 
+// Apple leaves the days with few users out of the sessions report, so usage is read by week and month.
+var analyticsReports = []struct{ name, granularity string }{
+	{ReportDiscovery, "DAILY"},
+	{ReportDownloads, "DAILY"},
+	{ReportSessions, "WEEKLY"},
+	{ReportSessions, "MONTHLY"},
+}
+
 // SyncAnalytics fetches unprocessed instances from each app's analytics reports and returns the number of instances stored.
 // When there is no usable ONGOING request it creates one (Apple starts producing data 1-2 days later); apps that never
 // requested a historical snapshot also get one, to backfill the history before reports were enabled.
@@ -69,13 +77,13 @@ func (s *Syncer) syncAppAnalytics(a App, done map[string]bool) (int, error) {
 
 func (s *Syncer) syncReportInstances(a App, reqs []ReportRequest, done map[string]bool) (int, error) {
 	n := 0
-	for _, report := range []string{ReportDiscovery, ReportDownloads} {
+	for _, report := range analyticsReports {
 		// The same report has instances under both the ONGOING and the snapshot request; they are stored together in
 		// processing-date order, so later ones overwrite earlier ones
 		var pending []ReportInstance
 		for _, r := range reqs {
 			time.Sleep(requestGap)
-			rid, err := s.client.ReportID(r.ID, report)
+			rid, err := s.client.ReportID(r.ID, report.name)
 			if err != nil {
 				return n, err
 			}
@@ -83,7 +91,7 @@ func (s *Syncer) syncReportInstances(a App, reqs []ReportRequest, done map[strin
 				continue
 			}
 			time.Sleep(requestGap)
-			insts, err := s.client.Instances(rid)
+			insts, err := s.client.Instances(rid, report.granularity)
 			if err != nil {
 				return n, err
 			}
@@ -100,19 +108,12 @@ func (s *Syncer) syncReportInstances(a App, reqs []ReportRequest, done map[strin
 			if err != nil {
 				return n, err
 			}
-			var recs []store.FunnelRecord
-			for k, c := range AggregateFunnel(report, rows) {
-				if k.AppleID != a.ID {
-					continue
-				}
-				recs = append(recs, store.FunnelRecord{
-					Date: k.Date, BundleID: a.BundleID, Source: k.Source, Territory: k.Territory,
-					Impressions: c.Impressions, ImpressionsUnique: c.ImpressionsUnique,
-					PageViews: c.PageViews, PageViewsUnique: c.PageViewsUnique,
-					FirstDownloads: c.FirstDownloads, Redownloads: c.Redownloads,
-				})
+			if report.name == ReportSessions {
+				err = s.store.ApplyUsageInstance(in.ID, report.name, a.BundleID, in.ProcessingDate, AggregateUsage(a.ID, a.BundleID, report.granularity, rows))
+			} else {
+				err = s.store.ApplyAnalyticsInstance(in.ID, report.name, a.BundleID, in.ProcessingDate, report.name == ReportDiscovery, funnelRecords(a, report.name, rows))
 			}
-			if err := s.store.ApplyAnalyticsInstance(in.ID, report, a.BundleID, in.ProcessingDate, report == ReportDiscovery, recs); err != nil {
+			if err != nil {
 				return n, err
 			}
 			done[in.ID] = true
@@ -120,4 +121,20 @@ func (s *Syncer) syncReportInstances(a App, reqs []ReportRequest, done map[strin
 		}
 	}
 	return n, nil
+}
+
+func funnelRecords(a App, report string, rows []map[string]string) []store.FunnelRecord {
+	var recs []store.FunnelRecord
+	for k, c := range AggregateFunnel(report, rows) {
+		if k.AppleID != a.ID {
+			continue
+		}
+		recs = append(recs, store.FunnelRecord{
+			Date: k.Date, BundleID: a.BundleID, Source: k.Source, Territory: k.Territory,
+			Impressions: c.Impressions, ImpressionsUnique: c.ImpressionsUnique,
+			PageViews: c.PageViews, PageViewsUnique: c.PageViewsUnique,
+			FirstDownloads: c.FirstDownloads, Redownloads: c.Redownloads,
+		})
+	}
+	return recs
 }

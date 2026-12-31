@@ -9,6 +9,7 @@ import { addDays, delta, fmtAxisDay, fmtInt, fmtLongDay, fmtWeekday } from '../f
 import { pinRank, t, useAppOrder, usePrefs } from '../prefs'
 import { ActivityComparison } from '../components/ActivityComparison'
 import { ActivityRanking } from '../components/ActivityRanking'
+import { AppleApps } from '../components/AppleApps'
 import { TrendChart } from '../components/Chart'
 import { DateRangeControl, globalItem, Page } from '../components/Layout'
 import { Card, DeltaBadge, EmptyState, KpiCard, QueryState, Segmented } from '../components/ui'
@@ -100,7 +101,7 @@ export function GlobalOverview() {
     enabled: !pinnedOnly || pinned.length > 0,
     refetchInterval: live ? 60_000 : false,
   })
-  const listed = new Set(rows(query.data, 'apps').filter((r) => r.analytics).map((r) => String(r.bundle_id)))
+  const listed = new Set(rows(query.data, 'apps').filter((r) => r.app).map((r) => String(r.bundle_id)))
   const pinnedListed = pinned.filter((app) => listed.has(app.bundle))
   const period = rows(query.data, 'period')[0]
   // A rolling range becomes a completed period at midnight in the server's reporting zone.
@@ -144,11 +145,13 @@ export function GlobalOverview() {
           hint={t('无法按当前时刻对比。请缩短日期范围，或将结束日期选在昨天及以前。',
             'A same-time comparison needs raw events. Shorten the range or choose an end date before today.')} /></Card>
       ) : (
-        <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()} empty={!(pinnedOnly ? pinnedListed.length : listed.size)}>
+        <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()} empty={!(pinnedOnly ? pinnedListed.length : listed.size)}
+          emptyHint={pinnedOnly && t('置顶的 App 在这段时间没有埋点数据', 'The pinned apps sent no events in this period')}>
           {query.data && period && <ActivitySummary key={today ? 'today' : 'daily'} data={query.data} pinnedOnly={pinnedOnly}
             timeline={{ days, asOf, hour: num(period.hour), current, previous, detailRange }} />}
         </QueryState>
       )}
+      <AppleApps only={pinnedOnly ? pinnedApps : undefined} />
     </Page>
   )
 }
@@ -158,9 +161,9 @@ function ActivitySummary({ data, pinnedOnly, timeline }: {
 }) {
   const { apps } = useMeta()
   const { pinnedApps, absoluteChange } = usePrefs()
-  const selected = rows(data, 'apps').filter((r) => r.analytics && (!pinnedOnly || pinnedApps.includes(String(r.bundle_id))))
-  const sum = (key: string) => selected.reduce((total, r) => total + num(r[key]), 0)
-  const byKey = new Map(selected.map((r) => [r.app, r]))
+  const selected = rows(data, 'apps').filter((r) => r.app && (!pinnedOnly || pinnedApps.includes(String(r.bundle_id))))
+  const measured = selected.filter((r) => r.analytics)
+  const byKey = new Map(measured.map((r) => [r.app, r]))
   const points = activityPoints(data, timeline.days)
   const activity = apps.flatMap((app) => {
     const row = byKey.get(app.key)
@@ -169,12 +172,14 @@ function ActivitySummary({ data, pinnedOnly, timeline }: {
   }).sort((a, b) => pinRank(pinnedApps, a.app.bundle) - pinRank(pinnedApps, b.app.bundle) || b.current - a.current)
   const active = activity.filter((a) => a.current > 0)
   const kpi = (field: string, label: string, info: string, suffix: string) => {
+    const counted = field === 'sales' ? selected : measured // sales come from App Store notifications, not the SDK
+    const sum = (key: string) => counted.reduce((total, r) => total + num(r[key]), 0)
     const current = sum(field)
     const previous = sum('prev_' + field)
     const absolute = absoluteChange || (previous === 0 && current !== 0)
     return (
-      <KpiCard label={label} value={fmtInt(current)} info={info} suffix={suffix}
-        note={selected.every((r) => r['prev_' + field] != null) && <>
+      <KpiCard label={label} value={fmtInt(counted.length ? current : null)} info={info} suffix={suffix}
+        note={counted.length > 0 && counted.every((r) => r['prev_' + field] != null) && <>
           <DeltaBadge value={absolute ? current - previous : delta(current, previous)} format={absolute ? fmtInt : undefined} />
           <span className="num text-caption text-text-3">{(timeline.days ? timeline.previous : t('昨日同期', 'Yesterday')) + ' ' + fmtInt(previous)}</span>
         </>}
@@ -193,11 +198,15 @@ function ActivitySummary({ data, pinnedOnly, timeline }: {
         {kpi('sales', t('付费成交', 'Paid sales'),
           t('App Store 通知中售价大于零的成交笔数，包含续订。', 'Paid transactions in App Store notifications, including renewals.'), t('笔', ''))}
       </div>
-      <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(350px,1fr)]">
-        <AppTrends key={pinnedOnly ? 'pinned' : 'all'} activity={activity} active={active} timeline={timeline} pinnedOnly={pinnedOnly} />
-        <ActivityRanking activity={activity} timeline={timeline} groups={trendGroups(apps, active, active.slice(0, 7))} />
-      </div>
-      <OverallComparison activity={activity} timeline={timeline} />
+      {activity.length > 0 && (
+        <>
+          <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(350px,1fr)]">
+            <AppTrends key={pinnedOnly ? 'pinned' : 'all'} activity={activity} active={active} timeline={timeline} pinnedOnly={pinnedOnly} />
+            <ActivityRanking activity={activity} timeline={timeline} groups={trendGroups(apps, active, active.slice(0, 7))} />
+          </div>
+          <OverallComparison activity={activity} timeline={timeline} />
+        </>
+      )}
     </>
   )
 }

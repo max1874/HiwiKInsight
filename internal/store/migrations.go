@@ -557,6 +557,21 @@ FROM installs i LEFT JOIN device_models m ON m.identifier = i.device;
 `,
 }
 
+// appUsage is applied outside the numbered list: upstream has its own v15, and a number taken here would make a later
+// upgrade skip it.
+const appUsage = `
+-- App usage by week and month (analytics reports), only from people who share analytics with developers
+CREATE TABLE IF NOT EXISTS asc_app_usage (
+	granularity TEXT NOT NULL,    -- WEEKLY / MONTHLY
+	date        TEXT NOT NULL,    -- first day of the week or month
+	bundle_id   TEXT NOT NULL,
+	sessions    INTEGER NOT NULL,
+	devices     INTEGER NOT NULL, -- summed across versions, countries and sources, the same device may be counted more than once
+	duration_s  INTEGER NOT NULL,
+	PRIMARY KEY (granularity, date, bundle_id)
+);
+`
+
 func migrate(db *sql.DB) error {
 	var version int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
@@ -579,5 +594,6 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
-	return nil
+	_, err := db.Exec(appUsage)
+	return err
 }

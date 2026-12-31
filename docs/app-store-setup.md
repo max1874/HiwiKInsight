@@ -73,6 +73,7 @@ Sync starts only when all four values are present. With Docker, put the `.p8` fi
 | Summary Sales Reports, daily | `asc_sales` (`frequency = 'DAILY'`), `asc_reports` | At startup, then every 6 hours. The first run backfills the last 365 days (Apple keeps daily reports for a year); takes a few minutes |
 | Summary Sales Reports, monthly | `asc_sales` (`frequency = 'MONTHLY'`) | Last 36 months; older history comes only from monthly reports |
 | Analytics reports "App Store Discovery and Engagement Standard" and "App Downloads Standard" | `asc_store_engagement`, `asc_store_downloads`, `asc_analytics_instances` | Same loop. On first run HiwiKInsight creates an ongoing report request (and a one-time snapshot for history) per app; Apple starts producing data one to two days later |
+| Analytics report "App Sessions Standard", weekly and monthly | `asc_app_usage`, `asc_analytics_instances` | Same loop and requests. Only people who share analytics with developers; Apple leaves out apps with too few of them |
 | Released builds | in memory | At startup and every 15 minutes; used to classify incoming legacy uploads (see [sdk-integration.md](sdk-integration.md#10-environments)) |
 
 `asc_sales` rows are classified into `category`: `download`, `redownload`, `update`, `iap`, `subscription` or `other`. `units` are negative for refunds. `proceeds` is units times developer proceeds per unit, after Apple's commission and taxes, converted to the base currency at fetch time. In-app purchase rows are mapped to their app through the parent identifier.

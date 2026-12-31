@@ -1,6 +1,6 @@
 // App shell: sidebar, top bar, global filters, mobile drawer
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { NavLink, useLocation } from 'react-router'
+import { Link, NavLink, useLocation } from 'react-router'
 import clsx from 'clsx'
 import {
   Activity, Boxes, Calendar, ChartPie, ChartSpline, LayoutDashboard, Menu, Radar, Repeat,
@@ -10,7 +10,7 @@ import { envOptions, rangeOptions, useFilters, useMeta, type Env } from '../data
 import { addDays } from '../format'
 import { pinRank, t, usePrefs } from '../prefs'
 import { AppIcon } from './AppIcon'
-import { Badge, Segmented, Select } from './ui'
+import { Badge, Card, EmptyState, Segmented, Select } from './ui'
 
 export const portfolioItem = () => ({ to: '/', label: t('商店经营', 'Store performance'), icon: ChartPie })
 export const globalItem = () => ({ to: '/global', label: t('用户活跃', 'User activity'), icon: ChartSpline })
@@ -196,6 +196,8 @@ export function Page({ title, subtitle, children, hideFilters, hideEnv, actions 
   useEffect(() => {
     document.title = `${title} · HiwiKInsight`
   }, [title])
+  // These pages count events and App Store notifications; without either, zeros would read as measured
+  const app = !hideFilters && !hideEnv && !actions ? f.appMeta : undefined
   const testBadge = f.env !== 'production' && !hideFilters && !hideEnv && !actions && <Badge tone="warning">{t('测试数据', 'Test data')}</Badge>
   return (
     <div className="flex flex-col">
@@ -218,7 +220,20 @@ export function Page({ title, subtitle, children, hideFilters, hideEnv, actions 
         </div>
         {subtitle && <p className="mt-1 text-body text-text-2">{subtitle}</p>}
       </div>
-      <div className="order-3 mx-auto flex w-full max-w-[1360px] flex-col gap-4 px-4 pb-12 sm:gap-5 sm:px-6 md:order-none lg:px-8">{children}</div>
+      <div className="order-3 mx-auto flex w-full max-w-[1360px] flex-col gap-4 px-4 pb-12 sm:gap-5 sm:px-6 md:order-none lg:px-8">
+        {app && !app.connected ? (
+          <Card>
+            <EmptyState title={t(`${app.name} 没有接入埋点`, `${app.name} sends no events`)}
+              hint={<>
+                {t('这个页面只统计埋点事件和 App Store 实时通知。Apple 报表里的数据在', 'This page only counts SDK events and App Store notifications. The numbers from Apple\'s reports are in ')}
+                <Link to={`/acquisition?app=${app.key}`} className="font-medium text-primary hover:underline">{t('获客', 'Acquisition')}</Link>
+                {t('和', ' and ')}
+                <Link to="/" className="font-medium text-primary hover:underline">{t('商店经营', 'Store performance')}</Link>
+                {t('。', '.')}
+              </>} />
+          </Card>
+        ) : children}
+      </div>
     </div>
   )
 }

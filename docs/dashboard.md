@@ -24,8 +24,8 @@ Most pages share a header with:
 
 | Page | Path | What it shows | Main metrics |
 |---|---|---|---|
-| Store performance | `/dashboard/` | Today's gross sales, trials, refunds and live transactions across apps. Historical reports show proceeds, first downloads, revenue mix, countries and store conversion. | `today`, `portfolio`, `store_funnel` |
-| User activity | `/global` | Active installations, new users, sessions and paid sales across all or pinned apps. Compare app trends and the previous period. | `today`, `global_activity` |
+| Store performance | `/dashboard/` | Today's gross sales, trials, refunds and live transactions across apps. Historical reports show proceeds, first downloads, revenue mix, countries and store conversion. Apps without the SDK have their own table with Apple's numbers. | `today`, `portfolio`, `apple_apps`, `store_funnel` |
+| User activity | `/global` | Active installations, new users, sessions and paid sales across all or pinned apps. Compare app trends and the previous period. Apps without the SDK are listed below with Apple's numbers. | `today`, `global_activity`, `apple_apps` |
 | Overview | `/overview` | One app: KPIs vs. the previous period, daily active mix, user tiers, top modules, app versions | `overview`, `active_users`, `returning`, `module_usage`, `distribution` |
 | Engagement | `/activity` | Do users come back every day: L7 and L28 active-day distributions, DAU/WAU/MAU, new/returning/resurrected users, daily sessions | `activity_days`, `active_users`, `returning`, `sessions_daily` |
 | Retention | `/retention` | Retention heatmap and curve for truly new users | `retention` |

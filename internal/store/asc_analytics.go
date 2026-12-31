@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"time"
 )
@@ -11,6 +12,12 @@ type FunnelRecord struct {
 	Impressions, ImpressionsUnique    int
 	PageViews, PageViewsUnique        int
 	FirstDownloads, Redownloads       int
+}
+
+// UsageRecord is an app's usage in one week or month as Apple counts it.
+type UsageRecord struct {
+	Granularity, Date, BundleID  string // WEEKLY / MONTHLY; first day of the period
+	Sessions, Devices, DurationS int
 }
 
 // AnalyticsInstanceIDs returns the report instances that have already been processed.
@@ -75,12 +82,36 @@ func (s *Store) ApplyAnalyticsInstance(instanceID, report, bundleID, processingD
 			return err
 		}
 	}
-	if _, err := tx.Exec(`
-		INSERT INTO asc_analytics_instances (instance_id, report, bundle_id, processing_date, row_count, fetched_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT (instance_id) DO UPDATE SET row_count = excluded.row_count, fetched_at = excluded.fetched_at`,
-		instanceID, report, bundleID, processingDate, len(recs), time.Now().UnixMilli()); err != nil {
+	if err := markInstance(tx, instanceID, report, bundleID, processingDate, len(recs)); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// ApplyUsageInstance stores one sessions report instance, replacing the periods it covers, and marks it as processed.
+func (s *Store) ApplyUsageInstance(instanceID, report, bundleID, processingDate string, recs []UsageRecord) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, r := range recs {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO asc_app_usage (granularity, date, bundle_id, sessions, devices, duration_s) VALUES (?, ?, ?, ?, ?, ?)`,
+			r.Granularity, r.Date, r.BundleID, r.Sessions, r.Devices, r.DurationS); err != nil {
+			return err
+		}
+	}
+	if err := markInstance(tx, instanceID, report, bundleID, processingDate, len(recs)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func markInstance(tx *sql.Tx, instanceID, report, bundleID, processingDate string, rows int) error {
+	_, err := tx.Exec(`
+		INSERT INTO asc_analytics_instances (instance_id, report, bundle_id, processing_date, row_count, fetched_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (instance_id) DO UPDATE SET row_count = excluded.row_count, fetched_at = excluded.fetched_at`,
+		instanceID, report, bundleID, processingDate, rows, time.Now().UnixMilli())
+	return err
 }
