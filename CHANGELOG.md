@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The Store performance app comparison and `portfolio.apps` list only apps currently on the App Store. Each App Store Connect sync looks the apps up in ten large storefronts through Apple's public lookup API, which needs no key. Totals still cover every app in the account.
+- The Store performance app comparison and `portfolio.apps` list only apps currently on the App Store. Each App Store Connect sync looks the apps up in ten large storefronts through Apple's public lookup API, which needs no key. Totals and shares still cover every app in the account.
+- With App Store Connect set up, the today and user activity tables (`today`, `global_activity`, `global_week`) leave out an app that is not on the App Store and has no active users or transactions in either window.
 
 ## [v1.6.0] — 2026-12-29
 

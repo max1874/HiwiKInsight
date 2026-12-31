@@ -76,6 +76,15 @@ func TestPortfolio(t *testing.T) {
 		t.Errorf("analytics key mapping = %v / %v", apps["a.app"][1], apps["b.app"][1])
 	}
 
+	// Nothing on the App Store: an empty table, not a null one.
+	must(s.ReplaceASCApps(nil))
+	if res, err = Run(context.Background(), s.ReadOnly(), "portfolio", Params{App: "x", Env: "production", Today: "2026-09-23"}); err != nil {
+		t.Fatal(err)
+	}
+	if apps := table(t, res, "apps").Rows; apps == nil || len(apps) != 0 {
+		t.Errorf("apps = %v, want an empty table", apps)
+	}
+
 	// Range: defaults to the last 12 months by month (July counts the monthly report only); week / month / custom use daily reports
 	sum := func(range_, from, to string) (string, float64, int) {
 		t.Helper()

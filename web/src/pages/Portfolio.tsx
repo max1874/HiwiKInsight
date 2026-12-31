@@ -135,7 +135,7 @@ export function PortfolioPage() {
 
   // App colors and names: palette slots from meta; bundles not in meta take the remaining slots; names prefer the dashboard app name
   const bundles = [...new Set([...apps.map((a) => String(a.bundle_id)), ...meta.apps.map((a) => a.bundle), ...feed.map((f) => String(f.bundle_id)),
-    ...trend.map((m) => String(m.bundle_id)),
+    ...trend.map((m) => String(m.bundle_id)), ...storeApps.map((a) => String(a.bundle_id)),
     ...todayApps.map((a) => String(a.bundle_id))])]
     .filter(Boolean)
     .sort((a, b) => a.localeCompare(b))

@@ -59,9 +59,17 @@ func TestToday(t *testing.T) {
 	rec("n3", "ONE_TIME_CHARGE", 1, 6000, 6, "2026-09-22", 9) // yesterday before 12:30
 	rec("n4", "REFUND", -1, 6000, 6, "2026-09-22", 20)
 
-	res, err := Run(context.Background(), s.ReadOnly(), "today", Params{Apps: map[string]string{"pawprint": "com.example.pawprint"}})
+	// Neither app is on the App Store: pawprint stays because it has activity, draft has nothing to show.
+	if err := s.ReplaceASCApps([]store.ASCApp{{AppleID: "1", BundleID: "com.example.live"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(context.Background(), s.ReadOnly(), "today",
+		Params{Apps: map[string]string{"pawprint": "com.example.pawprint", "draft": "com.example.draft"}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if apps := table(t, res, "apps").Rows; len(apps) != 1 || apps[0][1] != "pawprint" {
+		t.Errorf("apps = %v, want pawprint only", apps)
 	}
 	kpi := map[string][]any{}
 	for _, r := range table(t, res, "kpis").Rows {

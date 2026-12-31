@@ -6,6 +6,7 @@ package metrics
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"sort"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 
 func init() {
 	defs = append(defs,
-		Def{"today", "Production activity across all apps in the reporting time zone. Totals compare today so far with yesterday up to the same time for active users (distinct install_ids with any event, summed across apps), truly new users (acquisition day matches first production activity), sessions (session.started), distinct paywall viewers (paywall.shown), error events, gross (App Store prices before commission less refunds, in the base currency), paid sales (price > 0), free-trial starts and refunds. Per-app comparisons cover active users, new users, sessions, gross and paid sales. Hourly counts include distinct users within each hour and since local midnight through that hour, for today up to now and all of yesterday. Also includes today's App Store notifications.", today},
+		Def{"today", "Production activity across all apps in the reporting time zone. Totals compare today so far with yesterday up to the same time for active users (distinct install_ids with any event, summed across apps), truly new users (acquisition day matches first production activity), sessions (session.started), distinct paywall viewers (paywall.shown), error events, gross (App Store prices before commission less refunds, in the base currency), paid sales (price > 0), free-trial starts and refunds. Per-app comparisons cover active users, new users, sessions, gross and paid sales; an app not on the App Store is listed only when it has active users or transactions in either window. Hourly counts include distinct users within each hour and since local midnight through that hour, for today up to now and all of yesterday. Also includes today's App Store notifications.", today},
 	)
 }
 
@@ -28,6 +29,10 @@ type activityCounts struct {
 	sales, trials, refunds                   int
 	daily                                    map[string]dayCounts
 	rawIncomplete                            bool
+}
+
+func (c activityCounts) empty() bool {
+	return c.active == 0 && c.sales == 0 && c.trials == 0 && c.refunds == 0
 }
 
 type activityApp struct {
@@ -112,12 +117,34 @@ func appsForWindows(ctx context.Context, tx *sql.Tx, p Params, cur, prev [2]int6
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].bundle < list[j].bundle })
 
+	// Without App Store Connect the listing is unknown and every app stays.
+	onSale := map[string]bool{}
+	rs, err := tx.QueryContext(ctx, `SELECT bundle_id FROM asc_apps`)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	for rs.Next() {
+		var b string
+		if err := rs.Scan(&b); err != nil {
+			return nil, err
+		}
+		onSale[b] = true
+	}
+	if err := rs.Err(); err != nil {
+		return nil, err
+	}
+	if len(onSale) > 0 {
+		list = slices.DeleteFunc(list, func(a *activityApp) bool {
+			return !onSale[a.bundle] && a.cur.empty() && a.prev.empty()
+		})
+	}
 	return list, nil
 }
 
 func activityAppsTable(list []*activityApp) Table {
 	apps := Table{Name: "apps", Columns: []string{"bundle_id", "app", "analytics", "active_users", "prev_active_users", "new_users", "prev_new_users",
-		"sessions", "prev_sessions", "paywall_users", "sales", "trials", "refunds", "gross", "prev_gross", "errors", "prev_sales"}}
+		"sessions", "prev_sessions", "paywall_users", "sales", "trials", "refunds", "gross", "prev_gross", "errors", "prev_sales"}, Rows: [][]any{}}
 	for _, a := range list {
 		c, pr := a.cur, a.prev
 		var paywall, errs any = c.paywall, c.errors

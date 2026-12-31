@@ -178,7 +178,7 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 	}
 
 	// ---- per-app comparison ----
-	apps, err := portfolioApps(ctx, db, p, thisMonth, day, lastMonth, lastMonthSameDay)
+	apps, err := portfolioApps(ctx, db, p, thisMonth, day, lastMonth, lastMonthSameDay, last12)
 	if err != nil {
 		return nil, err
 	}
@@ -252,8 +252,9 @@ func fillDays(t Table, from, to string) Table {
 	return out
 }
 
-// portfolioApps returns one row per app currently on the App Store.
-func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, lastMonth, lastMonthSameDay string) (Table, error) {
+// portfolioApps returns one row per app currently on the App Store. Shares are of total12, the
+// proceeds of every app over the last 12 months.
+func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, lastMonth, lastMonthSameDay string, total12 float64) (Table, error) {
 	type row struct {
 		bundle, name, key                string
 		mtd, prevSame, lastMonth, last12 float64
@@ -341,10 +342,6 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 		}
 	}
 
-	var total12 float64
-	for _, x := range rows {
-		total12 += x.last12
-	}
 	list := make([]*row, 0, len(rows))
 	for _, x := range rows {
 		list = append(list, x)
@@ -356,7 +353,7 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 		return list[i].bundle < list[j].bundle
 	})
 	t := Table{Name: "apps", Columns: []string{"bundle_id", "app", "asc_name", "mtd_proceeds", "prev_same_proceeds", "last_month_proceeds",
-		"last_12m_proceeds", "share_12m_pct", "mtd_downloads", "prev_same_downloads", "mau_30d", "new_users_30d", "analytics"}}
+		"last_12m_proceeds", "share_12m_pct", "mtd_downloads", "prev_same_downloads", "mau_30d", "new_users_30d", "analytics"}, Rows: [][]any{}}
 	for _, x := range list {
 		share := any(nil)
 		if total12 > 0 {

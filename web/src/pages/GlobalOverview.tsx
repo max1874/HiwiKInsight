@@ -121,7 +121,7 @@ export function GlobalOverview() {
           <Segmented
             ariaLabel={t('App 范围', 'App scope')} value={pinnedOnly ? 'pinned' : 'all'}
             options={[
-              { value: 'all', label: t('全部 App', 'All apps') + ' · ' + apps.length },
+              { value: 'all', label: t('全部 App', 'All apps') + ' · ' + (query.data ? rows(query.data, 'apps').filter((r) => r.analytics).length : '–') },
               { value: 'pinned', label: t('已置顶', 'Pinned') + ' · ' + (order.data ? pinned.length : '–') },
             ]}
             onChange={(scope) => f.set({ scope: scope === 'pinned' ? scope : null })}
