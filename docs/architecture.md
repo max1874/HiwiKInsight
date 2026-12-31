@@ -56,7 +56,7 @@ cmd/insight                 CLI and MCP server; talks to /v1/query/* over HTTP o
 
 **App Store notifications.** `notify` verifies the signed payload, transaction and renewal info against Apple's root CA, maps `bundleId` to an app, stores the transaction in `appstore_events` (idempotent by `notificationUUID`) with its base-currency `amount`, `app_account_token`, original transaction ID, transaction reason and purchase times, resolves its purchase attempt through `v_attribution` (waiting up to 5 s for first purchases), and queues the transaction email and chat message in `notification_deliveries` for the outbox to send.
 
-**App Store Connect.** `asc` lists the account's apps, downloads missing daily and monthly Summary Sales Reports into `asc_sales` (logged in `asc_reports`), and downloads analytics report instances into `asc_store_engagement` and `asc_store_downloads`.
+**App Store Connect.** `asc` lists the account's apps, downloads missing daily and monthly Summary Sales Reports into `asc_sales` (logged in `asc_reports`), and downloads analytics report instances into `asc_store_engagement`, `asc_store_downloads` and `asc_app_usage`.
 
 **Reads.** The query API, metrics, reports and alerts all read through a separate read-only connection pool.
 
@@ -76,6 +76,7 @@ cmd/insight                 CLI and MCP server; talks to /v1/query/* over HTTP o
 | `asc_analytics_instances` | Processed analytics report instances | Forever |
 | `asc_store_engagement` | Date, bundle, source, territory: impressions and product page views (total and unique) | Forever |
 | `asc_store_downloads` | Date, bundle, source, territory: first downloads, redownloads | Forever |
+| `asc_app_usage` | Week or month, bundle: sessions, devices and session time from people who share analytics | Forever |
 | `report_sends` | Sent reports and alerts (`kind`, `period`) | Forever |
 | `device_models` | Model identifier to marketing name; reloaded from the binary at every start | |
 

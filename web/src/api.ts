@@ -25,6 +25,8 @@ export interface AppMeta {
   bundle: string
   /** Palette slot: purple, teal, orange, pink, blue, violet, green, gold */
   color: string
+  /** Whether the app ever sent an event or had a transaction in App Store notifications */
+  connected: boolean
   /** Product ID -> display name */
   products: Record<string, string> | null
   /** Paywall context -> display label */

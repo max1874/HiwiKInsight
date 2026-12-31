@@ -16,7 +16,7 @@ import (
 
 func init() {
 	defs = append(defs,
-		Def{"today", "Production activity across all apps in the reporting time zone. Totals compare today so far with yesterday up to the same time for active users (distinct install_ids with any event, summed across apps), truly new users (acquisition day matches first production activity), sessions (session.started), distinct paywall viewers (paywall.shown), error events, gross (App Store prices before commission less refunds, in the base currency), paid sales (price > 0), free-trial starts and refunds. Per-app comparisons cover active users, new users, sessions, gross and paid sales; an app not on the App Store is listed only when it has active users on the days compared or transactions in either window. Hourly counts include distinct users within each hour and since local midnight through that hour, for today up to now and all of yesterday. Also includes today's App Store notifications.", today},
+		Def{"today", "Production activity across all apps in the reporting time zone. Totals compare today so far with yesterday up to the same time for active users (distinct install_ids with any event, summed across apps), truly new users (acquisition day matches first production activity), sessions (session.started), distinct paywall viewers (paywall.shown), error events, gross (App Store prices before commission less refunds, in the base currency), paid sales (price > 0), free-trial starts and refunds. Per-app comparisons cover active users, new users, sessions, gross and paid sales; an app that is not on the App Store or never sent an SDK event (see apple_apps) is listed only when it has active users on the days compared or transactions in either window. Hourly counts include distinct users within each hour and since local midnight through that hour, for today up to now and all of yesterday. Also includes today's App Store notifications.", today},
 	)
 }
 
@@ -113,12 +113,19 @@ func appsForWindows(ctx context.Context, tx *sql.Tx, p Params, cur, prev [2]int6
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].bundle < list[j].bundle })
 
-	// An app off the App Store stays while it has users or transactions. Whole days count: the hourly
-	// and daily series run past the cutoff of the previous window.
+	// An app off the App Store, or measured by Apple because it never sent an event, stays while it has users or
+	// transactions. Whole days count: the hourly and daily series run past the cutoff of the previous window.
 	// Without App Store Connect the listing is unknown and every app stays.
 	onSale, err := stringSet(ctx, tx, `SELECT bundle_id FROM asc_apps`)
 	if err != nil || len(onSale) == 0 {
 		return list, err
+	}
+	sdk, err := SDKApps(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range list {
+		a.analytics = a.analytics && sdk[a.key]
 	}
 	active, err := stringSet(ctx, tx, `SELECT DISTINCT app FROM daily_active WHERE env = 'production' AND day BETWEEN ? AND ?`,
 		tz.Day(prev[0]), tz.Day(cur[1]-1))
@@ -127,25 +134,8 @@ func appsForWindows(ctx context.Context, tx *sql.Tx, p Params, cur, prev [2]int6
 	}
 	return slices.DeleteFunc(list, func(a *activityApp) bool {
 		transactions := a.cur.sales + a.cur.trials + a.cur.refunds + a.prev.sales + a.prev.trials + a.prev.refunds
-		return !onSale[a.bundle] && !active[a.key] && transactions == 0
+		return !(onSale[a.bundle] && a.analytics) && !active[a.key] && transactions == 0
 	}), nil
-}
-
-func stringSet(ctx context.Context, tx *sql.Tx, query string, args ...any) (map[string]bool, error) {
-	rs, err := tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
-	set := map[string]bool{}
-	for rs.Next() {
-		var s string
-		if err := rs.Scan(&s); err != nil {
-			return nil, err
-		}
-		set[s] = true
-	}
-	return set, rs.Err()
 }
 
 func activityAppsTable(list []*activityApp) Table {

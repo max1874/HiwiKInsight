@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Apps on the App Store that never sent an SDK event show Apple's numbers instead of zeros. Store performance and User activity list them in a table of their own with downloads, proceeds, weekly devices and weekly sessions, and the app comparison fills in their MAU and new users. The new `apple_apps` metric provides the data. Pages of a single app say when it sends no events.
+- App Store Connect sync also reads the App Sessions report, weekly and monthly, into `asc_app_usage`.
+
 ### Changed
 
 - The Store performance app comparison and `portfolio.apps` list only apps currently on the App Store. Each App Store Connect sync looks the apps up in ten large storefronts through Apple's public lookup API, which needs no key. Totals and shares still cover every app in the account.

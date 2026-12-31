@@ -43,6 +43,7 @@ GET /v1/query/metric/<name>?app=pawprint&env=production&from=2026-09-01&to=2026-
 | [`today`](#today) | Today so far across all apps vs. yesterday at the same time (real time) |
 | [`global_activity`](#global_activity) | Per-app totals, daily and cumulative activity over a selected date range vs. the preceding period |
 | [`global_week`](#global_week) | Seven days through now vs. the preceding seven days, with daily and cumulative activity by app |
+| [`apple_apps`](#apple_apps) | Apps without the SDK: downloads, proceeds, devices and sessions as Apple reports them |
 | [`store_funnel`](#store_funnel) | App Store impressions to page views to downloads |
 
 ---
@@ -228,7 +229,7 @@ Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses 
 | `kpis` | `key`, `current`, `previous`; keys: `mtd_proceeds`, `last_month_proceeds`, `ytd_proceeds`, `last_12m_proceeds`, `all_time_proceeds`, `mtd_downloads`, `mtd_paid_units`, `mtd_refunds` (previous = same days last month where present), `live_after_report` (current = real-time net amount from notifications after the newest report day, previous = number of paid transactions) |
 | `period` | `this_month`, `through_day`, `last_month`, `last_month_same_day`, `range`, `range_from`, `range_to`, `granularity` |
 | `trend` | `bucket`, `bundle_id`, `proceeds`, `downloads` |
-| `apps` | `bundle_id`, `app` (configured key, if any), `asc_name`, `mtd_proceeds`, `prev_same_proceeds`, `last_month_proceeds`, `last_12m_proceeds`, `share_12m_pct` (of every app's proceeds), `mtd_downloads`, `prev_same_downloads`, `mau_30d`, `new_users_30d`, `analytics` (whether the app sends SDK events) |
+| `apps` | `bundle_id`, `app` (configured key, if any), `asc_name`, `mtd_proceeds`, `prev_same_proceeds`, `last_month_proceeds`, `last_12m_proceeds`, `share_12m_pct` (of every app's proceeds), `mtd_downloads`, `prev_same_downloads`, `mau_30d`, `new_users_30d`, `analytics` (whether the app ever sent an SDK event; if not, `mau_30d` and `new_users_30d` are `null`, see [`apple_apps`](#apple_apps)) |
 | `structure` | `kind` (`subscription_new`, `subscription_renewal`, `iap`, `paid_download`, `other`), `proceeds`, `units` |
 | `countries` | `country`, `proceeds`, `downloads` (sorted by proceeds, then downloads) |
 | `daily` | `day`, `proceeds`, `downloads` (last 30 report days) |
@@ -236,9 +237,9 @@ Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses 
 
 ## today
 
-> Production activity across all apps in the reporting time zone. Totals compare today so far with yesterday up to the same time for active users (distinct install_ids with any event, summed across apps), truly new users (acquisition day matches first production activity), sessions (session.started), distinct paywall viewers (paywall.shown), error events, gross (App Store prices before commission less refunds, in the base currency), paid sales (price > 0), free-trial starts and refunds. Per-app comparisons cover active users, new users, sessions, gross and paid sales; an app not on the App Store is listed only when it has active users on the days compared or transactions in either window. Hourly counts include distinct users within each hour and since local midnight through that hour, for today up to now and all of yesterday. Also includes today's App Store notifications.
+> Production activity across all apps in the reporting time zone. Totals compare today so far with yesterday up to the same time for active users (distinct install_ids with any event, summed across apps), truly new users (acquisition day matches first production activity), sessions (session.started), distinct paywall viewers (paywall.shown), error events, gross (App Store prices before commission less refunds, in the base currency), paid sales (price > 0), free-trial starts and refunds. Per-app comparisons cover active users, new users, sessions, gross and paid sales; an app that is not on the App Store or never sent an SDK event (see apple_apps) is listed only when it has active users on the days compared or transactions in either window. Hourly counts include distinct users within each hour and since local midnight through that hour, for today up to now and all of yesterday. Also includes today's App Store notifications.
 
-Covers every configured app plus any bundle with notifications in either window. When App Store Connect is set up, an app that is not on the App Store is listed only when it has active users on the days compared or transactions in either window. `app`, `env`, `from` and `to` do not filter it. Uses only real-time sources (SDK events and App Store notifications), since App Store Connect reports lag about two days.
+Covers every configured app plus any bundle with notifications in either window. When App Store Connect is set up, an app that is not on the App Store, or never sent an SDK event and is therefore in [`apple_apps`](#apple_apps), is listed only when it has active users on the days compared or transactions in either window. `app`, `env`, `from` and `to` do not filter it. Uses only real-time sources (SDK events and App Store notifications), since App Store Connect reports lag about two days.
 
 | Table | Columns |
 |---|---|
@@ -273,6 +274,19 @@ Complete days use retained daily activity and session counts even beyond `retent
 > Production activity across all apps over seven local calendar days through now, compared with the preceding seven days ending at the same local time. Per-app totals use the same definitions as today. Daily active users count distinct installations per app and day. Cumulative active users count each installation once per app from the start of its seven-day window through each day.
 
 This fixed seven-day view uses the same tables and retention rules as [`global_activity`](#global_activity). Its current window starts at local midnight six days ago. The previous window starts thirteen days ago and ends seven days ago at the same local time as now. The `app`, `env`, `from` and `to` parameters do not filter the result. Use `global_activity` to choose a different range.
+
+## apple_apps
+
+> Apps on the App Store that never sent an SDK event, measured by Apple instead. Downloads (first-time) and proceeds (after commission and taxes, in the base currency) come from sales reports: the newest report day, the 7 days ending on it, the 7 days before and the last 30 days. Devices and sessions come from the App Sessions report for its newest week, the week before and its newest month; Apple counts only people who agreed to share analytics with developers, so real usage is higher, leaves out apps with too few of them (null), and counts a device again when its app or OS version changes within the period
+
+Covers every app on the App Store that never sent an event, configured or not; `app`, `env`, `from` and `to` do not filter it. Empty without App Store Connect.
+
+| Table | Columns |
+|---|---|
+| `period` | `day` (newest report day), `week` (Monday of the newest week with usage), `month` (first day of the newest month with usage) |
+| `apps` | `bundle_id`, `app` (configured key, if any), `asc_name`, `downloads` (on `day`), `downloads_7d`, `prev_downloads_7d`, `downloads_30d`, `proceeds_30d`, `week_devices`, `prev_week_devices`, `week_sessions`, `prev_week_sessions`, `month_devices`, `month_sessions` |
+
+Do not add these devices to active users of other apps: one is a sample of people who share analytics, the other counts every installation.
 
 ## store_funnel
 

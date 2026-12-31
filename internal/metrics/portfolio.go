@@ -319,8 +319,12 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 	if today == "" {
 		today = day
 	}
+	sdk, err := SDKApps(ctx, db)
+	if err != nil {
+		return Table{}, err
+	}
 	for _, x := range rows {
-		if x.key == "" {
+		if !sdk[x.key] {
 			continue
 		}
 		var mau, fresh int
@@ -334,12 +338,7 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 				AND local_date(first_seen) > ?`, x.key, addDays(today, -30)).Scan(&fresh); err != nil {
 			return Table{}, err
 		}
-		var seen int
-		db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM installs WHERE app = ? AND env = 'production')`, x.key).Scan(&seen)
-		x.analytics = seen > 0
-		if x.analytics {
-			x.mau, x.newUsers = mau, fresh
-		}
+		x.analytics, x.mau, x.newUsers = true, mau, fresh
 	}
 
 	list := make([]*row, 0, len(rows))

@@ -269,6 +269,7 @@ type appMeta struct {
 	IconURL         string            `json:"icon_url,omitempty"`
 	Bundle          string            `json:"bundle"`
 	Color           string            `json:"color"`
+	Connected       bool              `json:"connected"` // whether the app ever sent an SDK event or had an App Store notification with a transaction
 	Products        map[string]string `json:"products"`
 	PaywallContexts map[string]string `json:"paywall_contexts"`
 	Modules         [][2]string       `json:"modules"`
@@ -344,6 +345,11 @@ func (h *Handler) meta(w http.ResponseWriter, r *http.Request) {
 			pending = true
 		}
 	}
+	connected, err := metrics.ConnectedApps(r.Context(), h.db)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	apps := []appMeta{}
 	for _, a := range h.cfg.Apps {
 		var iconURL string
@@ -352,7 +358,7 @@ func (h *Handler) meta(w http.ResponseWriter, r *http.Request) {
 				iconURL = fmt.Sprintf("/v1/query/app-icon/%s?v=%d", a.Key, info.ModTime().UnixNano())
 			}
 		}
-		apps = append(apps, appMeta{Key: a.Key, Name: a.Name, DashboardName: a.DashboardName, IconURL: iconURL, Bundle: a.BundleID, Color: colors[a.Key],
+		apps = append(apps, appMeta{Key: a.Key, Name: a.Name, DashboardName: a.DashboardName, IconURL: iconURL, Bundle: a.BundleID, Color: colors[a.Key], Connected: connected[a.Key],
 			Products: orEmpty(a.Products), PaywallContexts: orEmpty(a.PaywallContexts),
 			Modules: h.catalog.Modules(a.Key), Events: h.catalog.EventDescs(a.Key)})
 	}
@@ -472,6 +478,7 @@ Self-hosted anonymous app analytics plus App Store transactions, stored in SQLit
 - **appstore_events** (App Store Server Notifications, real transactions): notification_uuid, bundle_id, environment (Production / Sandbox, mind the case), notification_type, subtype, product_id, transaction_id, storefront, currency, price_milli, revenue_sign (+1 income / -1 refund / 0 other; +1 with price_milli = 0 is free, not a sale; it is a free-trial start only when notification_type = 'SUBSCRIBED' and offer_type != 3), amount (base currency), signed_at, received_at, app_account_token, app, original_transaction_id, transaction_reason (PURCHASE / RENEWAL), purchase_at, original_purchase_at, offer_type (Apple's offerType: 1 introductory, 2 promotional, 3 offer code, 4 win-back, 0 none, also on rows stored before offers were recorded), offer_identifier. Join to the attempt through v_attribution, not on the token
 - **asc_sales** (App Store Connect sales reports, if configured): frequency (DAILY / MONTHLY), period, month, bundle_id, sku, product_type, category (download / redownload / update / iap / subscription / other), units (negative for refunds), proceeds (base currency, after Apple's commission and tax), country, subscription (New / Renewal)
 - **asc_store_engagement** / **asc_store_downloads** (App Store Connect analytics reports, if configured): impressions, product page views and downloads by date, bundle_id, source, territory
+- **asc_app_usage** (App Store Connect App Sessions report, if configured): sessions, devices and duration_s by granularity (WEEKLY / MONTHLY), date (first day of the period) and bundle_id; only people who agreed to share analytics with developers, so not comparable with SDK counts
 - **device_models**: identifier → name (marketing name of the device model)
 
 ## Views (prefer them when writing SQL)

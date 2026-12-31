@@ -9,6 +9,7 @@ import { addDays, delta, fmtAxisDay, fmtInt, fmtLongDay, fmtWeekday } from '../f
 import { pinRank, t, useAppOrder, usePrefs } from '../prefs'
 import { ActivityComparison } from '../components/ActivityComparison'
 import { ActivityRanking } from '../components/ActivityRanking'
+import { AppleApps } from '../components/AppleApps'
 import { TrendChart } from '../components/Chart'
 import { DateRangeControl, globalItem, Page } from '../components/Layout'
 import { Card, DeltaBadge, EmptyState, KpiCard, QueryState, Segmented } from '../components/ui'
@@ -149,6 +150,7 @@ export function GlobalOverview() {
             timeline={{ days, asOf, hour: num(period.hour), current, previous, detailRange }} />}
         </QueryState>
       )}
+      <AppleApps only={pinnedOnly ? pinnedApps : undefined} />
     </Page>
   )
 }
