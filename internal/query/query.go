@@ -358,7 +358,7 @@ func (h *Handler) meta(w http.ResponseWriter, r *http.Request) {
 				iconURL = fmt.Sprintf("/v1/query/app-icon/%s?v=%d", a.Key, info.ModTime().UnixNano())
 			}
 		}
-		apps = append(apps, appMeta{Key: a.Key, Name: a.Name, DashboardName: a.DashboardName, IconURL: iconURL, Bundle: a.BundleID, Color: colors[a.Key], Connected: connected[a.Key],
+		apps = append(apps, appMeta{Key: a.Key, Name: a.Name, DashboardName: a.DashboardName, IconURL: iconURL, Bundle: a.BundleID, Color: colors[a.Key], Connected: connected[a.Key] || connected[a.BundleID],
 			Products: orEmpty(a.Products), PaywallContexts: orEmpty(a.PaywallContexts),
 			Modules: h.catalog.Modules(a.Key), Events: h.catalog.EventDescs(a.Key)})
 	}

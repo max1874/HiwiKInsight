@@ -24,9 +24,10 @@ func SDKApps(ctx context.Context, db queryer) (map[string]bool, error) {
 	return stringSet(ctx, db, `SELECT DISTINCT app FROM installs`)
 }
 
-// ConnectedApps returns the keys of the apps that ever sent an event or had a transaction in App Store notifications.
+// ConnectedApps returns the keys of the apps that ever sent an event, and the bundle IDs of those that had a transaction
+// in App Store notifications (their app column is empty in rows from before it existed).
 func ConnectedApps(ctx context.Context, db queryer) (map[string]bool, error) {
-	return stringSet(ctx, db, `SELECT DISTINCT app FROM installs UNION SELECT app FROM appstore_events WHERE revenue_sign != 0`)
+	return stringSet(ctx, db, `SELECT DISTINCT app FROM installs UNION SELECT bundle_id FROM appstore_events WHERE revenue_sign != 0`)
 }
 
 func stringSet(ctx context.Context, db queryer, query string, args ...any) (map[string]bool, error) {
