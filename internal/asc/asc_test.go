@@ -72,6 +72,16 @@ func TestClientRequests(t *testing.T) {
 	os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/lookup" { // public API: must not receive the token
+			if r.Header.Get("Authorization") != "" || r.URL.Query().Get("id") != "1,2" {
+				http.Error(w, "bad lookup", 400)
+			} else if r.URL.Query().Get("country") == "jp" {
+				w.Write([]byte(`{"resultCount":1,"results":[{"trackId":1}]}`))
+			} else {
+				w.Write([]byte(`{"resultCount":0,"results":[]}`))
+			}
+			return
+		}
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		parts := strings.Split(tok, ".")
 		if len(parts) != 3 {
@@ -102,12 +112,8 @@ func TestClientRequests(t *testing.T) {
 			http.Error(w, `{"errors":[{"status":"410","code":"GONE_ERROR"}]}`, http.StatusGone)
 		case r.URL.Path == "/v1/salesReports":
 			http.NotFound(w, r)
-		case r.URL.Path == "/v1/apps" && r.URL.Query().Get("filter[appStoreVersions.appVersionState]") == "READY_FOR_DISTRIBUTION":
-			w.Write([]byte(`{"data":[{"id":"1","attributes":{"bundleId":"on.app"}},{"id":"2","attributes":{"bundleId":"removed.app"}}]}`))
-		case r.URL.Path == "/v2/appAvailabilities/1/territoryAvailabilities":
-			w.Write([]byte(`{"data":[{"attributes":{"available":false}},{"attributes":{"available":true}}]}`))
-		case r.URL.Path == "/v2/appAvailabilities/2/territoryAvailabilities":
-			w.Write([]byte(`{"data":[{"attributes":{"available":false}}]}`))
+		case r.URL.Path == "/v1/apps":
+			w.Write([]byte(`{"data":[{"id":"1","attributes":{"bundleId":"on.app"}},{"id":"2","attributes":{"bundleId":"draft.app"}}]}`))
 		default:
 			http.Error(w, "unexpected", 500)
 		}
@@ -118,7 +124,7 @@ func TestClientRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.base = srv.URL
+	c.base, c.shop = srv.URL, srv.URL
 	rows, err := c.Sales("DAILY", "2026-09-20")
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("Sales = %d rows, %v", len(rows), err)

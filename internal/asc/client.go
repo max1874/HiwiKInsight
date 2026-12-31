@@ -42,6 +42,7 @@ type Client struct {
 	key  *ecdsa.PrivateKey
 	http *http.Client
 	base string
+	shop string // public App Store lookup API
 
 	mu     sync.Mutex
 	token  string
@@ -65,7 +66,7 @@ func NewClient(cfg Config) (*Client, error) {
 	if !ok {
 		return nil, errors.New("asc: key is not ECDSA")
 	}
-	return &Client{cfg: cfg, key: ec, http: &http.Client{Timeout: 60 * time.Second}, base: apiBase}, nil
+	return &Client{cfg: cfg, key: ec, http: &http.Client{Timeout: 60 * time.Second}, base: apiBase, shop: "https://itunes.apple.com"}, nil
 }
 
 // jwt creates or reuses an ES256 token (renewed 2 minutes before expiry).
@@ -161,58 +162,9 @@ type App struct {
 }
 
 // Apps lists every app in the account, used to map report rows to a bundle ID.
-func (c *Client) Apps() ([]App, error) { return c.apps(url.Values{}) }
-
-// OnSale lists the apps customers can get on the App Store: a released version, and at least one
-// territory left on. Taking an app off sale everywhere does not change the state of its versions.
-func (c *Client) OnSale() ([]App, error) {
-	released, err := c.apps(url.Values{"filter[appStoreVersions.appVersionState]": {"READY_FOR_DISTRIBUTION"}})
-	if err != nil {
-		return nil, err
-	}
+func (c *Client) Apps() ([]App, error) {
 	var out []App
-	for _, a := range released {
-		time.Sleep(requestGap)
-		available, err := c.available(a.ID)
-		if err != nil {
-			return nil, fmt.Errorf("availability of %s: %w", a.BundleID, err)
-		}
-		if available {
-			out = append(out, a)
-		}
-	}
-	return out, nil
-}
-
-// available reports whether the app is on in any territory.
-func (c *Client) available(appID string) (bool, error) {
-	body, err := c.get("/v2/appAvailabilities/"+appID+"/territoryAvailabilities",
-		url.Values{"fields[territoryAvailabilities]": {"available"}, "limit": {"200"}})
-	if err != nil {
-		return false, err
-	}
-	var resp struct {
-		Data []struct {
-			Attributes struct {
-				Available bool `json:"available"`
-			} `json:"attributes"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return false, err
-	}
-	for _, d := range resp.Data {
-		if d.Attributes.Available {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func (c *Client) apps(q url.Values) ([]App, error) {
-	var out []App
-	q.Set("fields[apps]", "bundleId,sku,name,subscriptionStatusUrl")
-	q.Set("limit", "200")
+	q := url.Values{"fields[apps]": {"bundleId,sku,name,subscriptionStatusUrl"}, "limit": {"200"}}
 	body, err := c.get("/v1/apps", q)
 	if err != nil {
 		return nil, err

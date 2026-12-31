@@ -218,7 +218,7 @@ Extra parameters: none.
 
 > Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison of the apps currently on the App Store (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed
 
-Totals cover every app in the App Store Connect account. `apps` lists only those currently on the App Store: a released version, available in at least one territory. `app` and `env` do not filter it. Requires App Store Connect sync ([app-store-setup.md](app-store-setup.md)). Report days are Pacific Time days, as Apple defines them; "month to date" ends on the newest report day.
+Totals cover every app in the App Store Connect account. `apps` lists only those currently on the App Store, as found by Apple's public lookup in the US, China, Japan, UK, Germany, France, South Korea, Brazil, India or Australia storefront. `app` and `env` do not filter it. Requires App Store Connect sync ([app-store-setup.md](app-store-setup.md)). Report days are Pacific Time days, as Apple defines them; "month to date" ends on the newest report day.
 
 Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses `from`/`to`; aggregated by month when longer than 92 days).
 

@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The Store performance app comparison and `portfolio.apps` list only apps currently on the App Store: a released version, available in at least one territory. The list updates with every App Store Connect sync. Totals still cover every app in the account.
+- The Store performance app comparison and `portfolio.apps` list only apps currently on the App Store. Each App Store Connect sync looks the apps up in ten large storefronts through Apple's public lookup API, which needs no key. Totals still cover every app in the account.
 
 ## [v1.6.0] — 2026-12-29
 
