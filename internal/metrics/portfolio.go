@@ -19,7 +19,7 @@ import (
 
 func init() {
 	defs = append(defs,
-		Def{"portfolio", "Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed", portfolio},
+		Def{"portfolio", "Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison of the apps currently on the App Store (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed", portfolio},
 	)
 }
 
@@ -252,7 +252,7 @@ func fillDays(t Table, from, to string) Table {
 	return out
 }
 
-// portfolioApps returns one row per app (apps in the account ∪ apps sending analytics).
+// portfolioApps returns one row per app currently on the App Store.
 func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, lastMonth, lastMonthSameDay string) (Table, error) {
 	type row struct {
 		bundle, name, key                string
@@ -262,12 +262,6 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 		analytics                        bool
 	}
 	rows := map[string]*row{}
-	get := func(bundle string) *row {
-		if rows[bundle] == nil {
-			rows[bundle] = &row{bundle: bundle}
-		}
-		return rows[bundle]
-	}
 	r, err := db.QueryContext(ctx, `SELECT bundle_id, name FROM asc_apps`)
 	if err != nil {
 		return Table{}, err
@@ -275,11 +269,13 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 	for r.Next() {
 		var b, n string
 		r.Scan(&b, &n)
-		get(b).name = n
+		rows[b] = &row{bundle: b, name: n}
 	}
 	r.Close()
 	for key, bundle := range p.Apps {
-		get(bundle).key = key
+		if x := rows[bundle]; x != nil {
+			x.key = key
+		}
 	}
 
 	scan := func(q string, args []any, fn func(x *row, v1, v2 float64)) error {
@@ -294,8 +290,8 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 			if err := rs.Scan(&b, &v1, &v2); err != nil {
 				return err
 			}
-			if b != "" {
-				fn(get(b), v1, v2)
+			if x := rows[b]; x != nil {
+				fn(x, v1, v2)
 			}
 		}
 		return rs.Err()

@@ -110,7 +110,7 @@ func (g *gen) writeASC() error {
 	for _, a := range apps {
 		ascApps = append(ascApps, store.ASCApp{AppleID: a.appleID, BundleID: a.bundle, SKU: a.bundle, Name: a.name})
 	}
-	if err := g.st.UpsertASCApps(ascApps); err != nil {
+	if err := g.st.ReplaceASCApps(ascApps); err != nil {
 		return err
 	}
 	pt := g.now.In(pacific)

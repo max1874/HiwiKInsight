@@ -102,6 +102,12 @@ func TestClientRequests(t *testing.T) {
 			http.Error(w, `{"errors":[{"status":"410","code":"GONE_ERROR"}]}`, http.StatusGone)
 		case r.URL.Path == "/v1/salesReports":
 			http.NotFound(w, r)
+		case r.URL.Path == "/v1/apps" && r.URL.Query().Get("filter[appStoreVersions.appVersionState]") == "READY_FOR_DISTRIBUTION":
+			w.Write([]byte(`{"data":[{"id":"1","attributes":{"bundleId":"on.app"}},{"id":"2","attributes":{"bundleId":"removed.app"}}]}`))
+		case r.URL.Path == "/v2/appAvailabilities/1/territoryAvailabilities":
+			w.Write([]byte(`{"data":[{"attributes":{"available":false}},{"attributes":{"available":true}}]}`))
+		case r.URL.Path == "/v2/appAvailabilities/2/territoryAvailabilities":
+			w.Write([]byte(`{"data":[{"attributes":{"available":false}}]}`))
 		default:
 			http.Error(w, "unexpected", 500)
 		}
@@ -122,6 +128,9 @@ func TestClientRequests(t *testing.T) {
 	}
 	if _, err := c.Sales("MONTHLY", "2024-01"); err != ErrGone {
 		t.Errorf("expired month err = %v, want ErrGone", err)
+	}
+	if apps, err := c.OnSale(); err != nil || len(apps) != 1 || apps[0].BundleID != "on.app" {
+		t.Errorf("OnSale = %v, %v, want on.app only", apps, err)
 	}
 }
 

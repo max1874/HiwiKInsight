@@ -15,7 +15,7 @@ func TestPortfolio(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	s.UpsertASCApps([]store.ASCApp{{AppleID: "1", BundleID: "a.app", SKU: "a", Name: "A"}, {AppleID: "2", BundleID: "b.app", SKU: "b", Name: "B"}})
+	s.ReplaceASCApps([]store.ASCApp{{AppleID: "1", BundleID: "a.app", SKU: "a", Name: "A"}, {AppleID: "2", BundleID: "b.app", SKU: "b", Name: "B"}})
 	f := func(v float64) *float64 { return &v }
 	sale := func(bundle string, units, proceeds float64) store.SalesRecord {
 		return store.SalesRecord{BundleID: bundle, SKU: bundle + ".pro", ProductType: "IA1", Category: "iap", Units: units, ProceedsPerUnit: 10, Proceeds: f(proceeds)}
@@ -30,7 +30,7 @@ func TestPortfolio(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(s.ReplaceSales("DAILY", "2026-09-05", "ok", []store.SalesRecord{sale("a.app", 2, 20), dl("a.app", 10)}))
+	must(s.ReplaceSales("DAILY", "2026-09-05", "ok", []store.SalesRecord{sale("a.app", 2, 20), dl("a.app", 10), dl("off.app", 1)}))
 	must(s.ReplaceSales("DAILY", "2026-09-22", "ok", []store.SalesRecord{sale("b.app", 1, 10), sale("a.app", -1, -10)}))
 	must(s.ReplaceSales("DAILY", "2026-08-10", "ok", []store.SalesRecord{sale("a.app", 1, 10), dl("a.app", 5)}))
 	must(s.ReplaceSales("DAILY", "2026-08-28", "ok", []store.SalesRecord{sale("b.app", 3, 30)}))
@@ -38,7 +38,7 @@ func TestPortfolio(t *testing.T) {
 	must(s.ReplaceSales("MONTHLY", "2026-07", "ok", []store.SalesRecord{sale("a.app", 5, 50)}))
 
 	res, err := Run(context.Background(), s.ReadOnly(), "portfolio", Params{App: "x", Env: "production", Today: "2026-09-23",
-		Apps: map[string]string{"a": "a.app"}})
+		Apps: map[string]string{"a": "a.app", "off": "off.app"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,12 +56,15 @@ func TestPortfolio(t *testing.T) {
 	check("mtd_proceeds", 2, "10")        // same period last month, 8/1-8/22
 	check("last_month_proceeds", 1, "40") // all of August
 	check("ytd_proceeds", 1, "110")       // July monthly report only 50 + August 40 + September 20
-	check("mtd_downloads", 1, "10")
+	check("mtd_downloads", 1, "11")
 	check("mtd_refunds", 1, "1")
 
 	apps := map[string][]any{}
 	for _, r := range table(t, res, "apps").Rows {
 		apps[fmt.Sprint(r[0])] = r
+	}
+	if len(apps) != 2 { // off.app is configured and has sales, but is not on the App Store
+		t.Errorf("apps = %v, want a.app and b.app only", apps)
 	}
 	if got := fmt.Sprint(apps["a.app"][3]); got != "10" { // A this month: 20 - 10
 		t.Errorf("a.app mtd = %s", got)
@@ -111,7 +114,7 @@ func TestPortfolioCompleteDailyAnd30DayWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	s.UpsertASCApps([]store.ASCApp{{AppleID: "1", BundleID: "a.app", SKU: "a", Name: "A"}})
+	s.ReplaceASCApps([]store.ASCApp{{AppleID: "1", BundleID: "a.app", SKU: "a", Name: "A"}})
 	f := func(v float64) *float64 { return &v }
 	sale := func(proceeds float64) store.SalesRecord {
 		return store.SalesRecord{BundleID: "a.app", SKU: "a.pro", ProductType: "IA1", Category: "iap", Units: 1, ProceedsPerUnit: proceeds, Proceeds: f(proceeds)}
@@ -232,7 +235,7 @@ func TestPortfolioDailyMissingProceedsFallsBackToMonthly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	s.UpsertASCApps([]store.ASCApp{{AppleID: "1", BundleID: "a.app", SKU: "a", Name: "A"}})
+	s.ReplaceASCApps([]store.ASCApp{{AppleID: "1", BundleID: "a.app", SKU: "a", Name: "A"}})
 	f := func(v float64) *float64 { return &v }
 	must := func(err error) {
 		t.Helper()

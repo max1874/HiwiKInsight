@@ -69,7 +69,7 @@ Sync starts only when all four values are present. With Docker, put the `.p8` fi
 
 | Data | Tables | Schedule and history |
 |---|---|---|
-| Apps (Apple ID, bundle ID, SKU, name) | `asc_apps` | Every sync |
+| Apps currently on the App Store (Apple ID, bundle ID, SKU, name) | `asc_apps` | Every sync |
 | Summary Sales Reports, daily | `asc_sales` (`frequency = 'DAILY'`), `asc_reports` | At startup, then every 6 hours. The first run backfills the last 365 days (Apple keeps daily reports for a year); takes a few minutes |
 | Summary Sales Reports, monthly | `asc_sales` (`frequency = 'MONTHLY'`) | Last 36 months; older history comes only from monthly reports |
 | Analytics reports "App Store Discovery and Engagement Standard" and "App Downloads Standard" | `asc_store_engagement`, `asc_store_downloads`, `asc_analytics_instances` | Same loop. On first run HiwiKInsight creates an ongoing report request (and a one-time snapshot for history) per app; Apple starts producing data one to two days later |
